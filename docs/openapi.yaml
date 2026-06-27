@@ -1,0 +1,2597 @@
+  openapi: 3.0.3
+  info:
+    title: ShopApp E-Commerce API
+    description: |
+      Production-ready e-commerce backend API (Amazon/Flipkart-style).
+
+      ## Authentication
+      Most endpoints require a **Bearer token** in the `Authorization` header:
+      ```
+      Authorization: Bearer <accessToken>
+      ```
+      Obtain tokens via `POST /api/auth/login`. Access tokens expire in **15 minutes**;
+      use `POST /api/auth/refresh` with a refresh token to rotate both tokens.
+
+      ## Currency
+      All monetary values are in **paise** (1 INR = 100 paise).
+      e.g. `price: 149900` = ₹1,499.00
+
+      ## IDs
+      All resource IDs use human-readable prefixed strings:
+      | Prefix | Resource    |
+      |--------|-------------|
+      | USR-   | User        |
+      | PRD-   | Product     |
+      | CAT-   | Category    |
+      | ORD-   | Order       |
+      | PAY-   | Payment     |
+      | REV-   | Review      |
+      | CPN-   | Coupon      |
+      | ADR-   | Address     |
+      | NTF-   | Notification|
+
+      ## Error Format
+      ```json
+      { "success": false, "message": "Error description", "errors": [{ "field": "email", "message": "Valid email is required" }] }
+      ```
+      Validation errors return `422`. Auth errors return `401`. Permission errors return `403`.
+    version: 1.0.0
+    contact:
+      name: ShopApp API Support
+      email: admin@shopapp.com
+
+  servers:
+    - url: http://localhost:5000/api
+      description: Local development
+    - url: https://your-domain.com/api
+      description: Production
+
+  tags:
+    - name: Auth
+      description: Registration, login, OTP, token refresh
+    - name: Users
+      description: User profile management
+    - name: Products
+      description: Product catalog, search, and filtering
+    - name: Categories
+      description: Category tree navigation
+    - name: Cart
+      description: Shopping cart with coupon support
+    - name: Wishlist
+      description: Save products for later
+    - name: Addresses
+      description: Delivery address management
+    - name: Orders
+      description: Order placement and lifecycle
+    - name: Payments
+      description: Razorpay payment verification and webhooks
+    - name: Coupons
+      description: Discount coupon validation
+    - name: Reviews
+      description: Product reviews (verified purchase)
+    - name: Notifications
+      description: In-app notifications
+    - name: Admin
+      description: Admin-only management endpoints
+
+  components:
+    securitySchemes:
+      bearerAuth:
+        type: http
+        scheme: bearer
+        bearerFormat: JWT
+
+    schemas:
+      SuccessResponse:
+        type: object
+        properties:
+          success:
+            type: boolean
+            example: true
+          message:
+            type: string
+            example: Success
+          data:
+            type: object
+
+      ErrorResponse:
+        type: object
+        properties:
+          success:
+            type: boolean
+            example: false
+          message:
+            type: string
+            example: Validation failed
+          errors:
+            type: array
+            items:
+              type: object
+              properties:
+                field:
+                  type: string
+                message:
+                  type: string
+
+      Pagination:
+        type: object
+        properties:
+          total:
+            type: integer
+            example: 120
+          page:
+            type: integer
+            example: 1
+          limit:
+            type: integer
+            example: 20
+          totalPages:
+            type: integer
+            example: 6
+
+      User:
+        type: object
+        properties:
+          userId:
+            type: string
+            example: USR-A1B2C3
+          name:
+            type: string
+            example: John Doe
+          email:
+            type: string
+            example: john@example.com
+          phone:
+            type: string
+            example: "9876543210"
+          avatar:
+            type: string
+            example: https://res.cloudinary.com/cloud/image/upload/avatars/abc.jpg
+          role:
+            type: string
+            enum: [user, admin]
+          isVerified:
+            type: boolean
+          isActive:
+            type: boolean
+          createdAt:
+            type: string
+            format: date-time
+          updatedAt:
+            type: string
+            format: date-time
+
+      Category:
+        type: object
+        properties:
+          categoryId:
+            type: string
+            example: CAT-X1Y2Z3
+          name:
+            type: string
+            example: Electronics
+          slug:
+            type: string
+            example: electronics
+          description:
+            type: string
+          image:
+            type: string
+          parent:
+            type: string
+            nullable: true
+            description: Parent category ObjectId (null for top-level)
+          isActive:
+            type: boolean
+          children:
+            type: array
+            items:
+              $ref: '#/components/schemas/Category'
+
+      ProductImage:
+        type: object
+        properties:
+          url:
+            type: string
+          publicId:
+            type: string
+
+      Product:
+        type: object
+        properties:
+          productId:
+            type: string
+            example: PRD-AB1234
+          name:
+            type: string
+            example: iPhone 15 Pro
+          slug:
+            type: string
+            example: iphone-15-pro
+          description:
+            type: string
+          shortDescription:
+            type: string
+          category:
+            $ref: '#/components/schemas/Category'
+          brand:
+            type: string
+            example: Apple
+          price:
+            type: integer
+            description: Price in paise
+            example: 134900
+          compareAtPrice:
+            type: integer
+            description: Original MRP in paise
+            example: 149900
+          discount:
+            type: object
+            properties:
+              type:
+                type: string
+                enum: [percentage, flat]
+              value:
+                type: number
+          images:
+            type: array
+            items:
+              $ref: '#/components/schemas/ProductImage'
+          thumbnail:
+            type: string
+          stock:
+            type: integer
+          sku:
+            type: string
+          variants:
+            type: array
+            items:
+              type: object
+              properties:
+                name:
+                  type: string
+                  example: Size
+                options:
+                  type: array
+                  items:
+                    type: string
+                  example: [S, M, L, XL]
+          specifications:
+            type: array
+            items:
+              type: object
+              properties:
+                key:
+                  type: string
+                value:
+                  type: string
+          tags:
+            type: array
+            items:
+              type: string
+          avgRating:
+            type: number
+            example: 4.5
+          ratingCount:
+            type: integer
+            example: 128
+          isFeatured:
+            type: boolean
+          isActive:
+            type: boolean
+          status:
+            type: string
+            enum: [draft, published]
+          createdAt:
+            type: string
+            format: date-time
+
+      CartItem:
+        type: object
+        properties:
+          product:
+            $ref: '#/components/schemas/Product'
+          quantity:
+            type: integer
+            example: 2
+          price:
+            type: integer
+            description: Price snapshot at add-time in paise
+            example: 134900
+          variant:
+            type: object
+            nullable: true
+
+      Cart:
+        type: object
+        properties:
+          items:
+            type: array
+            items:
+              $ref: '#/components/schemas/CartItem'
+          coupon:
+            $ref: '#/components/schemas/Coupon'
+          subtotal:
+            type: integer
+            example: 269800
+          discount:
+            type: integer
+            example: 26980
+          tax:
+            type: integer
+            example: 43647
+          total:
+            type: integer
+            example: 286467
+
+      Address:
+        type: object
+        properties:
+          addressId:
+            type: string
+            example: ADR-P9Q8R7
+          fullName:
+            type: string
+            example: John Doe
+          phone:
+            type: string
+            example: "9876543210"
+          addressLine1:
+            type: string
+            example: 42 MG Road
+          addressLine2:
+            type: string
+            example: Near City Mall
+          city:
+            type: string
+            example: Bangalore
+          state:
+            type: string
+            example: Karnataka
+          pincode:
+            type: string
+            example: "560001"
+          country:
+            type: string
+            example: India
+          type:
+            type: string
+            enum: [home, work, other]
+          isDefault:
+            type: boolean
+
+      OrderItem:
+        type: object
+        properties:
+          product:
+            type: string
+            description: Product ObjectId
+          name:
+            type: string
+            example: iPhone 15 Pro
+          image:
+            type: string
+          price:
+            type: integer
+            description: Snapshot price in paise
+          quantity:
+            type: integer
+          variant:
+            type: object
+            nullable: true
+
+      StatusHistory:
+        type: object
+        properties:
+          status:
+            type: string
+          timestamp:
+            type: string
+            format: date-time
+          note:
+            type: string
+
+      Order:
+        type: object
+        properties:
+          orderId:
+            type: string
+            example: ORD-K4L5M6
+          user:
+            $ref: '#/components/schemas/User'
+          items:
+            type: array
+            items:
+              $ref: '#/components/schemas/OrderItem'
+          shippingAddress:
+            $ref: '#/components/schemas/Address'
+          status:
+            type: string
+            enum: [pending, confirmed, processing, shipped, out_for_delivery, delivered, canceled, returned, refunded]
+          statusHistory:
+            type: array
+            items:
+              $ref: '#/components/schemas/StatusHistory'
+          subtotal:
+            type: integer
+          discount:
+            type: integer
+          tax:
+            type: integer
+          shippingCharge:
+            type: integer
+          total:
+            type: integer
+          coupon:
+            type: object
+            properties:
+              code:
+                type: string
+              discount:
+                type: integer
+          payment:
+            $ref: '#/components/schemas/Payment'
+          trackingNumber:
+            type: string
+          estimatedDelivery:
+            type: string
+            format: date-time
+          cancelReason:
+            type: string
+          returnReason:
+            type: string
+          createdAt:
+            type: string
+            format: date-time
+
+      Payment:
+        type: object
+        properties:
+          paymentId:
+            type: string
+            example: PAY-N7O8P9
+          razorpayOrderId:
+            type: string
+          razorpayPaymentId:
+            type: string
+          method:
+            type: string
+            enum: [razorpay, cod, wallet]
+          amount:
+            type: integer
+            description: Amount in paise
+          currency:
+            type: string
+            example: INR
+          status:
+            type: string
+            enum: [pending, paid, failed, refunded]
+          refundId:
+            type: string
+          refundAmount:
+            type: integer
+          refundStatus:
+            type: string
+
+      Review:
+        type: object
+        properties:
+          reviewId:
+            type: string
+            example: REV-Q1R2S3
+          user:
+            $ref: '#/components/schemas/User'
+          product:
+            type: string
+          rating:
+            type: integer
+            minimum: 1
+            maximum: 5
+            example: 5
+          title:
+            type: string
+            example: Excellent product!
+          comment:
+            type: string
+          images:
+            type: array
+            items:
+              $ref: '#/components/schemas/ProductImage'
+          isVerifiedPurchase:
+            type: boolean
+          isApproved:
+            type: boolean
+          helpfulCount:
+            type: integer
+          createdAt:
+            type: string
+            format: date-time
+
+      Coupon:
+        type: object
+        properties:
+          couponId:
+            type: string
+            example: CPN-T4U5V6
+          code:
+            type: string
+            example: WELCOME20
+          type:
+            type: string
+            enum: [percentage, flat]
+          value:
+            type: number
+            example: 20
+          minOrderAmount:
+            type: integer
+            description: In paise
+          maxDiscount:
+            type: integer
+            description: Cap for percentage coupons, in paise
+          usageLimit:
+            type: integer
+          usedCount:
+            type: integer
+          perUserLimit:
+            type: integer
+          validFrom:
+            type: string
+            format: date-time
+          validUntil:
+            type: string
+            format: date-time
+          isActive:
+            type: boolean
+
+      Notification:
+        type: object
+        properties:
+          notificationId:
+            type: string
+            example: NTF-W7X8Y9
+          type:
+            type: string
+            enum: [order, promo, system, review]
+          title:
+            type: string
+          body:
+            type: string
+          data:
+            type: object
+          isRead:
+            type: boolean
+          createdAt:
+            type: string
+            format: date-time
+
+  # ─── PATHS ────────────────────────────────────────────────────────────────────
+
+  paths:
+
+    # ── AUTH ──────────────────────────────────────────────────────────────────
+
+    /auth/register:
+      post:
+        tags: [Auth]
+        summary: Register a new user
+        description: Creates an unverified account and sends a 6-digit OTP to the email.
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, email, password]
+                properties:
+                  name:
+                    type: string
+                    example: John Doe
+                  email:
+                    type: string
+                    example: john@example.com
+                  password:
+                    type: string
+                    description: Min 8 chars, must include uppercase, lowercase, and a digit
+                    pattern: '^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$'
+                    example: SecurePass1
+        responses:
+          '201':
+            description: Registration successful, OTP sent
+            content:
+              application/json:
+                example:
+                  success: true
+                  message: Registration successful. Check your email for OTP.
+                  data:
+                    userId: USR-A1B2C3
+          '409':
+            description: Email already registered
+          '422':
+            description: Validation error
+
+    /auth/verify-otp:
+      post:
+        tags: [Auth]
+        summary: Verify email with OTP
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email, code]
+                properties:
+                  email:
+                    type: string
+                    example: john@example.com
+                  code:
+                    type: string
+                    example: "483920"
+        responses:
+          '200':
+            description: Email verified successfully
+          '400':
+            description: Invalid or expired OTP
+
+    /auth/resend-otp:
+      post:
+        tags: [Auth]
+        summary: Resend verification OTP
+        description: |
+          Re-sends OTP to email. Always returns 200 to prevent email enumeration.
+          **Cooldown:** 60 seconds between requests. Returns `429` if the cooldown has not elapsed.
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email]
+                properties:
+                  email:
+                    type: string
+                    example: john@example.com
+        responses:
+          '200':
+            description: OTP sent if email exists and is unverified
+          '429':
+            description: Cooldown active — wait 60 seconds before retrying
+
+    /auth/login:
+      post:
+        tags: [Auth]
+        summary: Login with email and password
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email, password]
+                properties:
+                  email:
+                    type: string
+                    example: john@example.com
+                  password:
+                    type: string
+                    example: SecurePass1
+        responses:
+          '200':
+            description: Login successful
+            content:
+              application/json:
+                example:
+                  success: true
+                  message: Login successful
+                  data:
+                    accessToken: eyJhbGciOiJIUzI1NiJ9...
+                    refreshToken: eyJhbGciOiJIUzI1NiJ9...
+                    user:
+                      userId: USR-A1B2C3
+                      name: John Doe
+                      email: john@example.com
+                      role: user
+          '401':
+            description: Invalid credentials
+          '403':
+            description: Email not verified or account banned
+
+    /auth/refresh:
+      post:
+        tags: [Auth]
+        summary: Rotate tokens using a refresh token
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [refreshToken]
+                properties:
+                  refreshToken:
+                    type: string
+        responses:
+          '200':
+            description: New token pair issued
+            content:
+              application/json:
+                example:
+                  success: true
+                  message: Tokens refreshed
+                  data:
+                    accessToken: eyJhbGciOiJIUzI1NiJ9...
+                    refreshToken: eyJhbGciOiJIUzI1NiJ9...
+          '401':
+            description: Invalid or expired refresh token
+
+    /auth/logout:
+      post:
+        tags: [Auth]
+        summary: Logout (revoke refresh token)
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [refreshToken]
+                properties:
+                  refreshToken:
+                    type: string
+        responses:
+          '200':
+            description: Logged out successfully
+
+    /auth/forgot-password:
+      post:
+        tags: [Auth]
+        summary: Request password reset OTP
+        description: Always returns 200 to prevent email enumeration.
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email]
+                properties:
+                  email:
+                    type: string
+        responses:
+          '200':
+            description: OTP sent if email exists
+
+    /auth/reset-password:
+      post:
+        tags: [Auth]
+        summary: Reset password using OTP
+        description: Resets the password and revokes all active sessions.
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email, code, password]
+                properties:
+                  email:
+                    type: string
+                  code:
+                    type: string
+                    example: "839201"
+                  password:
+                    type: string
+                    description: Min 8 chars, must include uppercase, lowercase, and a digit
+                    pattern: '^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$'
+                    example: NewSecurePass1
+        responses:
+          '200':
+            description: Password reset. Please log in again.
+          '400':
+            description: Invalid or expired OTP
+
+    # ── USERS ─────────────────────────────────────────────────────────────────
+
+    /users/me:
+      get:
+        tags: [Users]
+        summary: Get current user profile
+        description: Returns profile with default address. Response cached for 5 min per user.
+        security:
+          - bearerAuth: []
+        responses:
+          '200':
+            description: User profile
+            content:
+              application/json:
+                example:
+                  success: true
+                  data:
+                    user:
+                      userId: USR-A1B2C3
+                      name: John Doe
+                      email: john@example.com
+                      phone: "9876543210"
+                      role: user
+                      isVerified: true
+                      defaultAddress:
+                        addressId: ADR-P9Q8R7
+                        city: Bangalore
+
+      patch:
+        tags: [Users]
+        summary: Update name and phone
+        security:
+          - bearerAuth: []
+        requestBody:
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  phone:
+                    type: string
+                    example: "9876543210"
+        responses:
+          '200':
+            description: Profile updated
+
+    /users/me/avatar:
+      post:
+        tags: [Users]
+        summary: Upload avatar image
+        security:
+          - bearerAuth: []
+        requestBody:
+          content:
+            multipart/form-data:
+              schema:
+                type: object
+                required: [avatar]
+                properties:
+                  avatar:
+                    type: string
+                    format: binary
+        responses:
+          '200':
+            description: Avatar updated
+            content:
+              application/json:
+                example:
+                  success: true
+                  message: Avatar updated
+                  data:
+                    avatar: https://res.cloudinary.com/cloud/image/upload/avatars/abc.jpg
+
+    /users/me/change-password:
+      patch:
+        tags: [Users]
+        summary: Change password (invalidates all sessions)
+        security:
+          - bearerAuth: []
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [oldPassword, newPassword]
+                properties:
+                  oldPassword:
+                    type: string
+                  newPassword:
+                    type: string
+        responses:
+          '200':
+            description: Password changed
+          '400':
+            description: Current password is incorrect
+
+    # ── PRODUCTS ──────────────────────────────────────────────────────────────
+
+    /products:
+      get:
+        tags: [Products]
+        summary: List products with filtering, sorting and pagination
+        description: Results cached per unique filter+sort+page combination (TTL 60s).
+        parameters:
+          - name: page
+            in: query
+            schema:
+              type: integer
+              default: 1
+          - name: limit
+            in: query
+            schema:
+              type: integer
+              default: 20
+              maximum: 100
+          - name: category
+            in: query
+            description: categoryId (includes subcategories)
+            schema:
+              type: string
+              example: CAT-X1Y2Z3
+          - name: brand
+            in: query
+            schema:
+              type: string
+              example: Apple
+          - name: minPrice
+            in: query
+            description: In paise
+            schema:
+              type: integer
+              example: 100000
+          - name: maxPrice
+            in: query
+            description: In paise
+            schema:
+              type: integer
+              example: 500000
+          - name: rating
+            in: query
+            description: Minimum average rating (1-5)
+            schema:
+              type: number
+              example: 4
+          - name: inStock
+            in: query
+            schema:
+              type: boolean
+          - name: tags
+            in: query
+            description: Comma-separated tags
+            schema:
+              type: string
+              example: "apple,smartphone"
+          - name: sort
+            in: query
+            schema:
+              type: string
+              enum: [price_asc, price_desc, newest, rating, popularity]
+              default: newest
+        responses:
+          '200':
+            description: Product listing
+            content:
+              application/json:
+                example:
+                  success: true
+                  data:
+                    items:
+                      - productId: PRD-AB1234
+                        name: iPhone 15 Pro
+                        price: 134900
+                        compareAtPrice: 149900
+                        avgRating: 4.8
+                        ratingCount: 342
+                        thumbnail: https://placehold.co/600x600
+                        stock: 45
+                    pagination:
+                      total: 120
+                      page: 1
+                      limit: 20
+                      totalPages: 6
+
+    /products/search:
+      get:
+        tags: [Products]
+        summary: Full-text product search
+        parameters:
+          - name: q
+            in: query
+            required: true
+            schema:
+              type: string
+              example: wireless headphones
+          - name: page
+            in: query
+            schema:
+              type: integer
+          - name: limit
+            in: query
+            schema:
+              type: integer
+        responses:
+          '200':
+            description: Search results ordered by text relevance
+          '400':
+            description: Search query required
+
+    /products/featured:
+      get:
+        tags: [Products]
+        summary: Get featured products
+        description: Returns products with isFeatured=true (max 20). Cached for 5 min.
+        responses:
+          '200':
+            description: Featured product list
+
+    /products/slug/{slug}:
+      get:
+        tags: [Products]
+        summary: Get product by URL slug
+        description: Cached for 5 minutes.
+        parameters:
+          - name: slug
+            in: path
+            required: true
+            schema:
+              type: string
+              example: iphone-15-pro
+        responses:
+          '200':
+            description: Product detail
+          '404':
+            description: Product not found
+
+    /products/{productId}:
+      get:
+        tags: [Products]
+        summary: Get product by productId
+        parameters:
+          - name: productId
+            in: path
+            required: true
+            schema:
+              type: string
+              example: PRD-AB1234
+        responses:
+          '200':
+            description: Product detail
+          '404':
+            description: Product not found
+
+    /products/{productId}/reviews:
+      get:
+        tags: [Products]
+        summary: Get paginated reviews for a product
+        parameters:
+          - name: productId
+            in: path
+            required: true
+            schema:
+              type: string
+          - name: page
+            in: query
+            schema:
+              type: integer
+          - name: limit
+            in: query
+            schema:
+              type: integer
+        responses:
+          '200':
+            description: Paginated review list
+
+      post:
+        tags: [Products]
+        summary: Submit a review (verified purchase required)
+        description: One review per product per user. Order must exist and product must be in that order.
+        security:
+          - bearerAuth: []
+        requestBody:
+          content:
+            multipart/form-data:
+              schema:
+                type: object
+                required: [rating, orderId]
+                properties:
+                  rating:
+                    type: integer
+                    minimum: 1
+                    maximum: 5
+                  orderId:
+                    type: string
+                    example: ORD-K4L5M6
+                  title:
+                    type: string
+                    maxLength: 100
+                    example: Excellent product!
+                  comment:
+                    type: string
+                    maxLength: 1000
+                  images:
+                    type: array
+                    items:
+                      type: string
+                      format: binary
+        responses:
+          '201':
+            description: Review submitted
+          '409':
+            description: Already reviewed this product
+
+    /products/categories/{categoryId}:
+      get:
+        tags: [Products]
+        summary: Get products by category (includes subcategories)
+        parameters:
+          - name: categoryId
+            in: path
+            required: true
+            schema:
+              type: string
+              example: CAT-X1Y2Z3
+          - name: page
+            in: query
+            schema:
+              type: integer
+          - name: limit
+            in: query
+            schema:
+              type: integer
+        responses:
+          '200':
+            description: Products in category and all subcategories
+          '404':
+            description: Category not found
+
+    # ── CATEGORIES ────────────────────────────────────────────────────────────
+
+    /categories:
+      get:
+        tags: [Categories]
+        summary: Get full category tree
+        description: Returns nested parent → children structure. Cached for 10 min.
+        responses:
+          '200':
+            description: Category tree
+            content:
+              application/json:
+                example:
+                  success: true
+                  data:
+                    categories:
+                      - categoryId: CAT-X1Y2Z3
+                        name: Electronics
+                        slug: electronics
+                        children:
+                          - categoryId: CAT-A2B3C4
+                            name: Mobiles
+                            slug: electronics-mobiles
+                            children: []
+
+    /categories/tree:
+      get:
+        tags: [Categories]
+        summary: Alias for GET /categories (full nested tree)
+        responses:
+          '200':
+            description: Category tree
+
+    /categories/{slug}:
+      get:
+        tags: [Categories]
+        summary: Get category with subcategories by slug
+        parameters:
+          - name: slug
+            in: path
+            required: true
+            schema:
+              type: string
+              example: electronics
+        responses:
+          '200':
+            description: Category with subcategory list
+          '404':
+            description: Category not found
+
+    # ── CART ──────────────────────────────────────────────────────────────────
+
+    /cart:
+      get:
+        tags: [Cart]
+        summary: Get current cart with totals
+        security:
+          - bearerAuth: []
+        responses:
+          '200':
+            description: Cart with populated products and computed totals
+            content:
+              application/json:
+                example:
+                  success: true
+                  data:
+                    cart:
+                      items:
+                        - product:
+                            productId: PRD-AB1234
+                            name: iPhone 15 Pro
+                            price: 134900
+                            stock: 45
+                          quantity: 1
+                          price: 134900
+                      coupon:
+                        code: WELCOME20
+                        type: percentage
+                        value: 20
+                      subtotal: 134900
+                      discount: 26980
+                      tax: 19578
+                      total: 127498
+
+      delete:
+        tags: [Cart]
+        summary: Clear entire cart
+        security:
+          - bearerAuth: []
+        responses:
+          '200':
+            description: Cart cleared
+
+    /cart/items:
+      post:
+        tags: [Cart]
+        summary: Add item to cart (or increment quantity if exists)
+        security:
+          - bearerAuth: []
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [productId, quantity]
+                properties:
+                  productId:
+                    type: string
+                    example: PRD-AB1234
+                  quantity:
+                    type: integer
+                    minimum: 1
+                    example: 2
+                  variant:
+                    type: object
+                    example:
+                      size: M
+                      color: Blue
+        responses:
+          '200':
+            description: Item added
+            content:
+              application/json:
+                example:
+                  success: true
+                  message: Item added to cart
+                  data:
+                    itemCount: 3
+                    total: 269800
+          '400':
+            description: Insufficient stock
+          '404':
+            description: Product not found
+
+    /cart/items/{productId}:
+      patch:
+        tags: [Cart]
+        summary: Update item quantity (quantity=0 removes item)
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: productId
+            in: path
+            required: true
+            schema:
+              type: string
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [quantity]
+                properties:
+                  quantity:
+                    type: integer
+                    minimum: 0
+                    example: 3
+        responses:
+          '200':
+            description: Cart updated
+
+      delete:
+        tags: [Cart]
+        summary: Remove item from cart
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: productId
+            in: path
+            required: true
+            schema:
+              type: string
+        responses:
+          '200':
+            description: Item removed
+
+    /cart/coupon:
+      post:
+        tags: [Cart]
+        summary: Apply a coupon code
+        security:
+          - bearerAuth: []
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code:
+                    type: string
+                    example: WELCOME20
+        responses:
+          '200':
+            description: Coupon applied
+            content:
+              application/json:
+                example:
+                  success: true
+                  message: Coupon applied
+                  data:
+                    discount: 26980
+                    total: 127498
+          '400':
+            description: Invalid coupon, expired, or usage limit reached
+
+      delete:
+        tags: [Cart]
+        summary: Remove applied coupon
+        security:
+          - bearerAuth: []
+        responses:
+          '200':
+            description: Coupon removed
+
+    # ── WISHLIST ──────────────────────────────────────────────────────────────
+
+    /wishlist:
+      get:
+        tags: [Wishlist]
+        summary: Get user's wishlist
+        security:
+          - bearerAuth: []
+        responses:
+          '200':
+            description: Wishlist items with product details
+
+    /wishlist/{productId}:
+      post:
+        tags: [Wishlist]
+        summary: Add product to wishlist (idempotent)
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: productId
+            in: path
+            required: true
+            schema:
+              type: string
+        responses:
+          '201':
+            description: Added to wishlist
+
+      delete:
+        tags: [Wishlist]
+        summary: Remove product from wishlist
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: productId
+            in: path
+            required: true
+            schema:
+              type: string
+        responses:
+          '200':
+            description: Removed from wishlist
+
+    /wishlist/check/{productId}:
+      get:
+        tags: [Wishlist]
+        summary: Check if product is in wishlist (for heart icon state)
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: productId
+            in: path
+            required: true
+            schema:
+              type: string
+        responses:
+          '200':
+            description: Wishlist status
+            content:
+              application/json:
+                example:
+                  success: true
+                  data:
+                    inWishlist: true
+
+    # ── ADDRESSES ─────────────────────────────────────────────────────────────
+
+    /addresses:
+      get:
+        tags: [Addresses]
+        summary: Get all addresses for current user
+        security:
+          - bearerAuth: []
+        responses:
+          '200':
+            description: Address list (default first)
+
+      post:
+        tags: [Addresses]
+        summary: Add a new address
+        description: Automatically set as default if it's the user's first address.
+        security:
+          - bearerAuth: []
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [fullName, phone, addressLine1, city, state, pincode]
+                properties:
+                  fullName:
+                    type: string
+                    example: John Doe
+                  phone:
+                    type: string
+                    example: "9876543210"
+                  addressLine1:
+                    type: string
+                    example: 42 MG Road
+                  addressLine2:
+                    type: string
+                  city:
+                    type: string
+                    example: Bangalore
+                  state:
+                    type: string
+                    example: Karnataka
+                  pincode:
+                    type: string
+                    example: "560001"
+                  type:
+                    type: string
+                    enum: [home, work, other]
+                    default: home
+        responses:
+          '201':
+            description: Address created
+
+    /addresses/{addressId}:
+      patch:
+        tags: [Addresses]
+        summary: Update an address
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: addressId
+            in: path
+            required: true
+            schema:
+              type: string
+        requestBody:
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  fullName:
+                    type: string
+                  phone:
+                    type: string
+                  city:
+                    type: string
+        responses:
+          '200':
+            description: Address updated
+          '404':
+            description: Address not found
+
+      delete:
+        tags: [Addresses]
+        summary: Delete an address
+        description: If deleted address was default, the next available address becomes default.
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: addressId
+            in: path
+            required: true
+            schema:
+              type: string
+        responses:
+          '200':
+            description: Address deleted
+
+    /addresses/{addressId}/default:
+      patch:
+        tags: [Addresses]
+        summary: Set address as default
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: addressId
+            in: path
+            required: true
+            schema:
+              type: string
+        responses:
+          '200':
+            description: Default address updated
+
+    # ── ORDERS ────────────────────────────────────────────────────────────────
+
+    /orders:
+      post:
+        tags: [Orders]
+        summary: Place an order
+        description: |
+          Full checkout flow:
+          1. Validates cart is not empty
+          2. Atomically decrements stock for all items
+          3. Snapshots prices and address into the order
+          4. For Razorpay: creates a Razorpay order and returns `razorpayOrderId` for client checkout
+          5. For COD: confirms order immediately
+          6. Clears cart and sends confirmation email
+        security:
+          - bearerAuth: []
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [addressId, paymentMethod]
+                properties:
+                  addressId:
+                    type: string
+                    example: ADR-P9Q8R7
+                  paymentMethod:
+                    type: string
+                    enum: [razorpay, cod]
+                  couponCode:
+                    type: string
+                    example: WELCOME20
+        responses:
+          '201':
+            description: Order placed
+            content:
+              application/json:
+                examples:
+                  razorpay:
+                    summary: Razorpay payment
+                    value:
+                      success: true
+                      message: Order placed
+                      data:
+                        orderId: ORD-K4L5M6
+                        total: 134900
+                        razorpayOrderId: order_NxZuMkPjQrLw12
+                        keyId: rzp_test_xxxxx
+                  cod:
+                    summary: Cash on Delivery
+                    value:
+                      success: true
+                      message: Order placed
+                      data:
+                        orderId: ORD-K4L5M6
+                        total: 134900
+          '400':
+            description: Cart is empty or stock validation failed
+          '404':
+            description: Address not found
+
+      get:
+        tags: [Orders]
+        summary: Get user's orders (paginated)
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: page
+            in: query
+            schema:
+              type: integer
+          - name: limit
+            in: query
+            schema:
+              type: integer
+          - name: status
+            in: query
+            schema:
+              type: string
+              enum: [pending, confirmed, processing, shipped, out_for_delivery, delivered, canceled, returned, refunded]
+          - name: sort
+            in: query
+            description: Sort field and direction
+            schema:
+              type: string
+              enum: [createdAt_desc, createdAt_asc, total_desc, total_asc]
+              default: createdAt_desc
+          - name: fromDate
+            in: query
+            description: Filter orders created on or after this date (ISO 8601)
+            schema:
+              type: string
+              format: date-time
+              example: "2024-01-01T00:00:00Z"
+          - name: toDate
+            in: query
+            description: Filter orders created on or before this date (ISO 8601)
+            schema:
+              type: string
+              format: date-time
+              example: "2024-12-31T23:59:59Z"
+          - name: minTotal
+            in: query
+            description: Minimum order total in paise
+            schema:
+              type: integer
+              example: 50000
+          - name: maxTotal
+            in: query
+            description: Maximum order total in paise
+            schema:
+              type: integer
+              example: 500000
+        responses:
+          '200':
+            description: Paginated order list
+
+    /orders/{orderId}:
+      get:
+        tags: [Orders]
+        summary: Get order detail
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: orderId
+            in: path
+            required: true
+            schema:
+              type: string
+              example: ORD-K4L5M6
+        responses:
+          '200':
+            description: Full order detail with items, payment, and status history
+          '404':
+            description: Order not found
+
+    /orders/{orderId}/cancel:
+      post:
+        tags: [Orders]
+        summary: Cancel an order
+        description: |
+          Only `pending` or `confirmed` orders can be canceled.
+          Stock is restored automatically. If payment was already made, a Razorpay refund is initiated.
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: orderId
+            in: path
+            required: true
+            schema:
+              type: string
+        requestBody:
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reason:
+                    type: string
+                    example: Changed my mind
+        responses:
+          '200':
+            description: Order canceled
+          '400':
+            description: Cannot cancel at this stage
+
+    /orders/{orderId}/return:
+      post:
+        tags: [Orders]
+        summary: Request return for a delivered order
+        description: Only `delivered` orders within 7 days of delivery are eligible. Triggers refund.
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: orderId
+            in: path
+            required: true
+            schema:
+              type: string
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reason]
+                properties:
+                  reason:
+                    type: string
+                    description: Predefined return reason
+                    enum:
+                      - Damaged product
+                      - Defective product
+                      - Incorrect item
+                      - No longer needed
+                      - Better price available
+                      - Other
+                    example: Damaged product
+        responses:
+          '200':
+            description: Return request submitted
+          '400':
+            description: Not eligible for return (wrong status or past 7-day window)
+
+    # ── PAYMENTS ──────────────────────────────────────────────────────────────
+
+    /payments/verify:
+      post:
+        tags: [Payments]
+        summary: Verify Razorpay payment signature
+        description: |
+          Call this after the Razorpay checkout succeeds on the client.
+          Verifies the HMAC-SHA256 signature, marks payment as `paid`, order as `confirmed`,
+          and sends the order confirmation email.
+        security:
+          - bearerAuth: []
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [razorpayOrderId, razorpayPaymentId, razorpaySignature]
+                properties:
+                  razorpayOrderId:
+                    type: string
+                    example: order_NxZuMkPjQrLw12
+                  razorpayPaymentId:
+                    type: string
+                    example: pay_Pq8rStUvWxYz34
+                  razorpaySignature:
+                    type: string
+                    example: abc123def456...
+        responses:
+          '200':
+            description: Payment verified, order confirmed
+          '400':
+            description: Signature verification failed
+
+    /payments/webhook/razorpay:
+      post:
+        tags: [Payments]
+        summary: Razorpay webhook receiver
+        description: |
+          **Public endpoint** — no auth required. Validates the `x-razorpay-signature` header
+          using HMAC-SHA256 with `RAZORPAY_WEBHOOK_SECRET`. Expects a **raw** body.
+
+          **Handled events:**
+          | Event | Action |
+          |-------|--------|
+          | `payment.captured` | Marks payment `paid`, order `confirmed`, sends confirmation email |
+          | `payment.failed` | Marks payment `failed` (order stays `pending`) |
+          | `refund.processed` | Updates refund status on the payment record |
+
+          All other events are silently acknowledged (200).
+        parameters:
+          - name: x-razorpay-signature
+            in: header
+            required: true
+            schema:
+              type: string
+        requestBody:
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event:
+                    type: string
+                    example: payment.captured
+                  payload:
+                    type: object
+        responses:
+          '200':
+            description: Webhook processed
+          '400':
+            description: Invalid webhook signature
+
+    # ── COUPONS ───────────────────────────────────────────────────────────────
+
+    /coupons/validate:
+      post:
+        tags: [Coupons]
+        summary: Validate a coupon code against current cart
+        description: |
+          Checks: active status, expiry, global usage limit, per-user limit,
+          minimum order amount, and applicable categories.
+          Does NOT apply the coupon — use `POST /cart/coupon` to apply it.
+        security:
+          - bearerAuth: []
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code:
+                    type: string
+                    example: WELCOME20
+        responses:
+          '200':
+            description: Validation result (always 200; check `valid` field)
+            content:
+              application/json:
+                examples:
+                  valid:
+                    value:
+                      success: true
+                      data:
+                        valid: true
+                        discount: 26980
+                        code: WELCOME20
+                        type: percentage
+                        value: 20
+                        message: "Coupon applied! You save ₹269.80"
+                  invalid:
+                    value:
+                      success: true
+                      data:
+                        valid: false
+                        message: Coupon has expired
+
+    # ── NOTIFICATIONS ─────────────────────────────────────────────────────────
+
+    /notifications:
+      get:
+        tags: [Notifications]
+        summary: Get notifications (cursor-based pagination)
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: limit
+            in: query
+            schema:
+              type: integer
+              default: 20
+          - name: cursor
+            in: query
+            description: ObjectId of the last seen notification (for next page)
+            schema:
+              type: string
+        responses:
+          '200':
+            description: Notification list
+            content:
+              application/json:
+                example:
+                  success: true
+                  data:
+                    notifications:
+                      - notificationId: NTF-W7X8Y9
+                        type: order
+                        title: Order Update
+                        body: Your order ORD-K4L5M6 is now shipped.
+                        isRead: false
+                        createdAt: "2024-06-01T12:00:00Z"
+                    hasMore: true
+                    nextCursor: 665f4abc12345
+
+    /notifications/unread-count:
+      get:
+        tags: [Notifications]
+        summary: Get count of unread notifications
+        security:
+          - bearerAuth: []
+        responses:
+          '200':
+            description: Unread count
+            content:
+              application/json:
+                example:
+                  success: true
+                  data:
+                    count: 5
+
+    /notifications/read-all:
+      patch:
+        tags: [Notifications]
+        summary: Mark all notifications as read
+        security:
+          - bearerAuth: []
+        responses:
+          '200':
+            description: All notifications marked as read
+
+    /notifications/{notificationId}/read:
+      patch:
+        tags: [Notifications]
+        summary: Mark a single notification as read
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: notificationId
+            in: path
+            required: true
+            schema:
+              type: string
+        responses:
+          '200':
+            description: Notification marked as read
+          '404':
+            description: Notification not found
+
+    /notifications/{notificationId}:
+      delete:
+        tags: [Notifications]
+        summary: Delete a notification
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: notificationId
+            in: path
+            required: true
+            schema:
+              type: string
+        responses:
+          '200':
+            description: Notification deleted
+
+    /notifications/push-tokens:
+      post:
+        tags: [Notifications]
+        summary: Register Expo push token
+        security:
+          - bearerAuth: []
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token:
+                    type: string
+                    description: Expo push token (format ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx])
+                    example: ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]
+        responses:
+          '200':
+            description: Token registered
+          '400':
+            description: Push token is required
+
+      delete:
+        tags: [Notifications]
+        summary: Unregister push token
+        security:
+          - bearerAuth: []
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token:
+                    type: string
+                    example: ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]
+        responses:
+          '200':
+            description: Token unregistered
+          '400':
+            description: Push token is required
+
+    # ── ADMIN ─────────────────────────────────────────────────────────────────
+
+    /admin/stats:
+      get:
+        tags: [Admin]
+        summary: Dashboard statistics
+        description: Cached for 30 seconds.
+        security:
+          - bearerAuth: []
+        responses:
+          '200':
+            description: Dashboard stats
+            content:
+              application/json:
+                example:
+                  success: true
+                  data:
+                    stats:
+                      totalUsers: 1248
+                      ordersByStatus:
+                        pending: 12
+                        confirmed: 34
+                        delivered: 892
+                        canceled: 45
+                      revenue:
+                        today: 458900
+                        week: 2345600
+                        month: 9876500
+                        total: 45678000
+                      topProducts:
+                        - name: iPhone 15 Pro
+                          totalSold: 87
+                      lowStockAlerts:
+                        - productId: PRD-AB1234
+                          name: iPhone 15 Pro
+                          stock: 3
+                          lowStockThreshold: 5
+
+    /admin/products:
+      get:
+        tags: [Admin]
+        summary: List all products (including drafts)
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: search
+            in: query
+            description: Searches across `name`, `brand`, and `sku` fields (case-insensitive regex)
+            schema:
+              type: string
+              example: iPhone
+          - name: status
+            in: query
+            schema:
+              type: string
+              enum: [draft, published]
+          - name: page
+            in: query
+            schema:
+              type: integer
+          - name: limit
+            in: query
+            schema:
+              type: integer
+        responses:
+          '200':
+            description: Paginated product list
+
+      post:
+        tags: [Admin]
+        summary: Create a new product
+        security:
+          - bearerAuth: []
+        requestBody:
+          content:
+            multipart/form-data:
+              schema:
+                type: object
+                required: [name, description, category, price, stock]
+                properties:
+                  name:
+                    type: string
+                  description:
+                    type: string
+                  category:
+                    type: string
+                    description: Mongo ObjectId of category
+                  price:
+                    type: integer
+                    description: In paise
+                  stock:
+                    type: integer
+                  brand:
+                    type: string
+                  sku:
+                    type: string
+                  compareAtPrice:
+                    type: integer
+                  images:
+                    type: array
+                    items:
+                      type: string
+                      format: binary
+        responses:
+          '201':
+            description: Product created
+
+    /admin/products/{productId}:
+      patch:
+        tags: [Admin]
+        summary: Update product fields
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: productId
+            in: path
+            required: true
+            schema:
+              type: string
+        requestBody:
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  price:
+                    type: integer
+                  stock:
+                    type: integer
+                  isActive:
+                    type: boolean
+                  isFeatured:
+                    type: boolean
+        responses:
+          '200':
+            description: Product updated
+
+      delete:
+        tags: [Admin]
+        summary: Soft-delete product (sets isActive=false, status=draft)
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: productId
+            in: path
+            required: true
+            schema:
+              type: string
+        responses:
+          '200':
+            description: Product deleted
+
+    /admin/products/{productId}/images:
+      post:
+        tags: [Admin]
+        summary: Upload additional images for a product
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: productId
+            in: path
+            required: true
+            schema:
+              type: string
+        requestBody:
+          content:
+            multipart/form-data:
+              schema:
+                type: object
+                properties:
+                  images:
+                    type: array
+                    items:
+                      type: string
+                      format: binary
+        responses:
+          '200':
+            description: Images added
+
+    /admin/products/{productId}/images/{publicId}:
+      delete:
+        tags: [Admin]
+        summary: Remove a specific image by Cloudinary publicId
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: productId
+            in: path
+            required: true
+            schema:
+              type: string
+          - name: publicId
+            in: path
+            required: true
+            schema:
+              type: string
+        responses:
+          '200':
+            description: Image removed
+
+    /admin/products/{productId}/publish:
+      patch:
+        tags: [Admin]
+        summary: Toggle product draft/published status
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: productId
+            in: path
+            required: true
+            schema:
+              type: string
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [draft, published]
+        responses:
+          '200':
+            description: Status updated
+
+    /admin/categories:
+      post:
+        tags: [Admin]
+        summary: Create a new category
+        security:
+          - bearerAuth: []
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name]
+                properties:
+                  name:
+                    type: string
+                    example: Electronics
+                  description:
+                    type: string
+                  parent:
+                    type: string
+                    description: Parent category Mongo ObjectId (null for top-level)
+        responses:
+          '201':
+            description: Category created
+
+    /admin/categories/{categoryId}:
+      patch:
+        tags: [Admin]
+        summary: Update a category
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: categoryId
+            in: path
+            required: true
+            schema:
+              type: string
+        requestBody:
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  description:
+                    type: string
+                  isActive:
+                    type: boolean
+        responses:
+          '200':
+            description: Category updated
+
+      delete:
+        tags: [Admin]
+        summary: Delete a category (rejected if products exist in it)
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: categoryId
+            in: path
+            required: true
+            schema:
+              type: string
+        responses:
+          '200':
+            description: Category deleted
+          '400':
+            description: Cannot delete — products exist in this category
+
+    /admin/orders:
+      get:
+        tags: [Admin]
+        summary: Get all orders (filterable by status, userId, date)
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: status
+            in: query
+            schema:
+              type: string
+          - name: userId
+            in: query
+            schema:
+              type: string
+          - name: page
+            in: query
+            schema:
+              type: integer
+          - name: limit
+            in: query
+            schema:
+              type: integer
+        responses:
+          '200':
+            description: Paginated order list with user and payment info
+
+    /admin/orders/{orderId}:
+      get:
+        tags: [Admin]
+        summary: Get full order detail (admin view)
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: orderId
+            in: path
+            required: true
+            schema:
+              type: string
+        responses:
+          '200':
+            description: Order with user, items, payment, status history
+
+    /admin/orders/{orderId}/status:
+      patch:
+        tags: [Admin]
+        summary: Update order status
+        description: |
+          Pushes the new status to `statusHistory`. If status is `shipped` or `delivered`,
+          sends the corresponding email. Also triggers an in-app notification.
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: orderId
+            in: path
+            required: true
+            schema:
+              type: string
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [confirmed, processing, shipped, out_for_delivery, delivered, canceled, returned, refunded]
+                  trackingNumber:
+                    type: string
+                    example: TRK123456789
+                  estimatedDelivery:
+                    type: string
+                    format: date-time
+                  note:
+                    type: string
+                    example: Dispatched via BlueDart
+        responses:
+          '200':
+            description: Status updated
+
+    /admin/coupons:
+      get:
+        tags: [Admin]
+        summary: List all coupons
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: page
+            in: query
+            schema:
+              type: integer
+          - name: limit
+            in: query
+            schema:
+              type: integer
+        responses:
+          '200':
+            description: Paginated coupon list
+
+      post:
+        tags: [Admin]
+        summary: Create a coupon
+        security:
+          - bearerAuth: []
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, type, value, validUntil]
+                properties:
+                  code:
+                    type: string
+                    example: SAVE30
+                  type:
+                    type: string
+                    enum: [percentage, flat]
+                  value:
+                    type: number
+                    example: 30
+                  validUntil:
+                    type: string
+                    format: date-time
+                  minOrderAmount:
+                    type: integer
+                    description: In paise
+                  maxDiscount:
+                    type: integer
+                    description: Cap for percentage coupon, in paise
+                  usageLimit:
+                    type: integer
+                  perUserLimit:
+                    type: integer
+                    default: 1
+        responses:
+          '201':
+            description: Coupon created
+
+    /admin/coupons/{couponId}:
+      patch:
+        tags: [Admin]
+        summary: Update coupon
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: couponId
+            in: path
+            required: true
+            schema:
+              type: string
+        requestBody:
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  isActive:
+                    type: boolean
+                  validUntil:
+                    type: string
+                    format: date-time
+                  usageLimit:
+                    type: integer
+                  value:
+                    type: number
+        responses:
+          '200':
+            description: Coupon updated
+
+      delete:
+        tags: [Admin]
+        summary: Delete coupon
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: couponId
+            in: path
+            required: true
+            schema:
+              type: string
+        responses:
+          '200':
+            description: Coupon deleted
+
+    /admin/users:
+      get:
+        tags: [Admin]
+        summary: List all users (paginated, searchable)
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: search
+            in: query
+            description: Search by name or email
+            schema:
+              type: string
+          - name: page
+            in: query
+            schema:
+              type: integer
+          - name: limit
+            in: query
+            schema:
+              type: integer
+        responses:
+          '200':
+            description: Paginated user list
+
+    /admin/users/{userId}:
+      patch:
+        tags: [Admin]
+        summary: Update user role or ban/unban
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: userId
+            in: path
+            required: true
+            schema:
+              type: string
+        requestBody:
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  role:
+                    type: string
+                    enum: [user, admin]
+                  isActive:
+                    type: boolean
+                    description: false = ban the user
+        responses:
+          '200':
+            description: User updated
+
+    /admin/reviews:
+      get:
+        tags: [Admin]
+        summary: List all reviews (filterable by approval status)
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: isApproved
+            in: query
+            schema:
+              type: boolean
+          - name: page
+            in: query
+            schema:
+              type: integer
+        responses:
+          '200':
+            description: Paginated review list
+
+    /admin/reviews/{reviewId}:
+      patch:
+        tags: [Admin]
+        summary: Approve or hide a review
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: reviewId
+            in: path
+            required: true
+            schema:
+              type: string
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [isApproved]
+                properties:
+                  isApproved:
+                    type: boolean
+        responses:
+          '200':
+            description: Review updated
+
+      delete:
+        tags: [Admin]
+        summary: Permanently delete a review
+        security:
+          - bearerAuth: []
+        parameters:
+          - name: reviewId
+            in: path
+            required: true
+            schema:
+              type: string
+        responses:
+          '200':
+            description: Review deleted
