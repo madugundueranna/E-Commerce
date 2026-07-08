@@ -19,6 +19,17 @@ const SORT_MAP = {
   popularity: { ratingCount: -1 },
 };
 
+// Parse MongoDB-style sort strings like "-price", "price", "-avgRating"
+const parseSort = (sort) => {
+  if (!sort) return { createdAt: -1 };
+  if (SORT_MAP[sort]) return SORT_MAP[sort];
+  const field = sort.startsWith('-') ? sort.slice(1) : sort;
+  const dir = sort.startsWith('-') ? -1 : 1;
+  const allowed = ['price', 'avgRating', 'createdAt', 'soldCount', 'ratingCount'];
+  if (!allowed.includes(field)) return { createdAt: -1 };
+  return { [field]: dir };
+};
+
 const sanitizeProduct = (p) => {
   const { _id, __v, ...rest } = p;
   return rest;
@@ -47,7 +58,7 @@ export const listProducts = async (req, res, next) => {
     if (inStock) filter.stock = { $gt: 0 };
     if (tags) filter.tags = { $in: tags.split(',').map((t) => t.trim().toLowerCase()) };
 
-    const sortOption = SORT_MAP[sort] || SORT_MAP.newest;
+    const sortOption = parseSort(sort);
     const cacheKey = CACHE_KEYS.PRODUCT_LIST(
       crypto.createHash('md5').update(JSON.stringify({ filter, sortOption, page, limit })).digest('hex')
     );
@@ -68,14 +79,23 @@ export const listProducts = async (req, res, next) => {
 
 export const searchProducts = async (req, res, next) => {
   try {
-    const { q } = req.query;
+    const { q, sort, minPrice, maxPrice } = req.query;
     if (!q) throw new ApiError(StatusCodes.BAD_REQUEST, 'Search query required');
     const { page, limit, skip } = getOffsetPagination(req.query);
 
     const filter = { $text: { $search: q }, isActive: true, status: PRODUCT_STATUS.PUBLISHED };
+    if (minPrice !== undefined || maxPrice !== undefined) {
+      filter.price = {};
+      if (minPrice !== undefined) filter.price.$gte = Number(minPrice);
+      if (maxPrice !== undefined) filter.price.$lte = Number(maxPrice);
+    }
+
+    const sortOption = sort ? parseSort(sort) : { score: { $meta: 'textScore' } };
+    const projection = sort ? {} : { score: { $meta: 'textScore' } };
+
     const [items, total] = await Promise.all([
-      Product.find(filter, { score: { $meta: 'textScore' } })
-        .sort({ score: { $meta: 'textScore' } })
+      Product.find(filter, projection)
+        .sort(sortOption)
         .skip(skip)
         .limit(limit)
         .populate('category', 'name slug categoryId')
@@ -141,15 +161,17 @@ export const getProductById = async (req, res, next) => {
 export const getProductsByCategory = async (req, res, next) => {
   try {
     const { page, limit, skip } = getOffsetPagination(req.query);
+    const { sort } = req.query;
     const cat = await Category.findOne({ categoryId: req.params.categoryId });
     if (!cat) throw new ApiError(StatusCodes.NOT_FOUND, 'Category not found');
 
     const subcats = await Category.find({ parent: cat._id }).select('_id');
     const catIds = [cat._id, ...subcats.map((c) => c._id)];
     const filter = { category: { $in: catIds }, isActive: true, status: PRODUCT_STATUS.PUBLISHED };
+    const sortOption = parseSort(sort);
 
     const [items, total] = await Promise.all([
-      Product.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).populate('category', 'name slug categoryId').lean(),
+      Product.find(filter).sort(sortOption).skip(skip).limit(limit).populate('category', 'name slug categoryId').lean(),
       Product.countDocuments(filter),
     ]);
 
@@ -240,6 +262,96 @@ export const setProductStatus = async (req, res, next) => {
       cacheDel(CACHE_KEYS.PRODUCT_SLUG(product.slug), CACHE_KEYS.PRODUCTS_FEATURED),
     ]);
     sendSuccess(res, { message: `Product ${status}`, data: { status: product.status } });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const autocomplete = async (req, res, next) => {
+  try {
+    const { q, limit = 10 } = req.query;
+    if (!q || q.trim().length < 1) return sendSuccess(res, { data: { suggestions: [] } });
+
+    const term = q.trim();
+    const limitN = Math.min(Number(limit) || 10, 20);
+    const rx = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+
+    const [products, categories, brandAgg, tagAgg] = await Promise.all([
+      Product.find({ name: rx, isActive: true, status: PRODUCT_STATUS.PUBLISHED })
+        .select('productId name slug brand price thumbnail')
+        .limit(4)
+        .lean(),
+      Category.find({ name: rx, isActive: true, parent: null })
+        .select('categoryId name slug image')
+        .limit(3)
+        .lean(),
+      Product.aggregate([
+        { $match: { isActive: true, status: PRODUCT_STATUS.PUBLISHED, brand: rx } },
+        { $group: { _id: '$brand', count: { $sum: 1 } } },
+        { $limit: 2 },
+      ]),
+      Product.aggregate([
+        { $match: { isActive: true, status: PRODUCT_STATUS.PUBLISHED, tags: rx } },
+        { $unwind: '$tags' },
+        { $match: { tags: rx } },
+        { $group: { _id: '$tags', count: { $sum: 1 } } },
+        { $limit: 2 },
+      ]),
+    ]);
+
+    const suggestions = [
+      ...products.map((p) => ({
+        type: 'product',
+        id: p.productId,
+        name: p.name,
+        subtitle: [p.brand, p.price != null ? `₹${p.price.toLocaleString('en-IN')}` : null].filter(Boolean).join(' · '),
+        slug: p.slug,
+        image: p.thumbnail || null,
+      })),
+      ...categories.map((c) => ({
+        type: 'category',
+        id: c.categoryId,
+        name: c.name,
+        subtitle: 'Browse category',
+        slug: c.slug,
+        categoryId: c.categoryId,
+        image: c.image || null,
+      })),
+      ...brandAgg.map((b) => ({
+        type: 'brand',
+        name: b._id,
+        subtitle: `Brand · ${b.count} product${b.count !== 1 ? 's' : ''}`,
+      })),
+      ...tagAgg.map((t) => ({
+        type: 'tag',
+        name: t._id,
+        subtitle: `Tag · ${t.count} product${t.count !== 1 ? 's' : ''}`,
+      })),
+    ].slice(0, limitN);
+
+    sendSuccess(res, { data: { suggestions } });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getRelatedProducts = async (req, res, next) => {
+  try {
+    const product = await Product.findOne({ productId: req.params.productId });
+    if (!product) throw new ApiError(StatusCodes.NOT_FOUND, 'Product not found');
+
+    const related = await Product.find({
+      category: product.category,
+      _id: { $ne: product._id },
+      isActive: true,
+      status: PRODUCT_STATUS.PUBLISHED,
+    })
+      .sort({ avgRating: -1, ratingCount: -1 })
+      .limit(10)
+      .populate('category', 'name slug categoryId')
+      .lean();
+
+    sendSuccess(res, { data: { products: related.map(sanitizeProduct) } });
   } catch (error) {
     next(error);
   }

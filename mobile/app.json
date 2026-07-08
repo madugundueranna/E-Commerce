@@ -28,6 +28,14 @@
           "photosPermission": "Allow ShopApp to access your photos."
         }
       ],
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Allow ShopApp to use your location to auto-fill your address.",
+          "locationWhenInUsePermission": "Allow ShopApp to use your location to auto-fill your address.",
+          "isAndroidBackgroundLocationEnabled": false
+        }
+      ],
       "expo-asset",
       "expo-font",
       "expo-image",

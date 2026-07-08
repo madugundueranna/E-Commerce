@@ -1,6 +1,6 @@
 import { View, Text, TouchableOpacity, FlatList } from 'react-native';
 import { router } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { MaterialIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useState } from 'react';
 
@@ -21,8 +21,8 @@ export default function LanguageSelectScreen() {
   return (
     <View className="flex-1 bg-white" style={{ paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 }}>
       <View className="px-4 mb-6">
-        <TouchableOpacity onPress={() => router.back()} className="w-9 h-9 rounded-full bg-black items-center justify-center mb-4">
-          <Ionicons name="chevron-back" size={20} color="#fff" />
+        <TouchableOpacity onPress={() => router.canGoBack() ? router.back() : router.replace('/(auth)/welcome')} className="w-9 h-9 rounded-full bg-black items-center justify-center mb-4">
+          <MaterialIcons name="arrow-back" size={20} color="#fff" />
         </TouchableOpacity>
         <Text className="text-2xl font-bold text-gray-900">Select Language</Text>
         <Text className="text-gray-500 mt-1">Choose your preferred language</Text>
@@ -41,13 +41,13 @@ export default function LanguageSelectScreen() {
               <Text className="font-semibold text-gray-900 text-base">{item.native}</Text>
               <Text className="text-gray-400 text-sm">{item.label}</Text>
             </View>
-            {selected === item.code && <Ionicons name="checkmark-circle" size={22} color="#000" />}
+            {selected === item.code && <MaterialIcons name="check-circle" size={22} color="#000" />}
           </TouchableOpacity>
         )}
       />
       <View className="px-4 mt-4">
         <TouchableOpacity
-          onPress={() => router.back()}
+          onPress={() => router.push('/(auth)/register')}
           className="bg-black rounded-xl py-4 items-center"
         >
           <Text className="text-white font-semibold text-base">Continue</Text>

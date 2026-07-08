@@ -7,7 +7,11 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
-    "seed": "node src/seed.js"
+    "seed": "node seed/seed.js",
+    "patch:categories": "node seed/patch-category-images.js",
+    "migrate:cart-wishlist-ids": "node src/migrations/addCartWishlistIds.js",
+    "migrate:cart-item-productid": "node src/migrations/addProductIdToCartItems.js",
+    "seed:admin": "node src/scripts/seed-admin.js"
   },
   "dependencies": {
     "bcrypt": "^5.1.1",

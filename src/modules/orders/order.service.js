@@ -27,10 +27,11 @@ export const restoreStock = async (items) => {
 
 export const checkLowStock = async (items) => {
   for (const item of items) {
-    const product = await Product.findById(item.product).select('productId name stock lowStockThreshold');
+    const product = await Product.findById(item.product).select('productId name slug stock lowStockThreshold');
     if (product && product.stock <= product.lowStockThreshold) {
       await notificationQueue.add(NOTIFICATION_JOB_TYPES.LOW_STOCK, {
         productId: product.productId,
+        productSlug: product.slug,
         productName: product.name,
         stock: product.stock,
       });
@@ -43,8 +44,7 @@ export const pushOrderStatusNotification = async (order, user) => {
     userId: user._id,
     orderId: order.orderId,
     status: order.status,
-    title: 'Order Update',
-    body: `Your order ${order.orderId} is now ${order.status.replace(/_/g, ' ')}.`,
+    trackingNumber: order.trackingNumber || null,
   });
 };
 

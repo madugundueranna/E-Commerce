@@ -1,10 +1,10 @@
 import { View, TextInput, TouchableOpacity } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { MaterialIcons } from '@expo/vector-icons';
 
 export default function SearchBar({ value, onChangeText, onPress, onSubmit, placeholder = 'Search products...' }) {
   return (
     <TouchableOpacity onPress={onPress} activeOpacity={onPress ? 0.7 : 1} className="flex-row items-center bg-gray-100 rounded-full px-4 py-3 gap-3">
-      <Ionicons name="search" size={18} color="#9CA3AF" />
+      <MaterialIcons name="search" size={18} color="#9CA3AF" />
       <TextInput
         value={value}
         onChangeText={onChangeText}

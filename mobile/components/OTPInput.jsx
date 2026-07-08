@@ -2,22 +2,35 @@ import { useRef } from 'react';
 import { View, TextInput, StyleSheet } from 'react-native';
 
 export default function OTPInput({ length = 6, value = '', onChange }) {
-  const inputs = Array(length).fill(null).map(() => useRef(null));
+  const inputRefs = useRef([]);
+
   const handleChange = (text, index) => {
     const digit = text.replace(/\D/g, '').slice(-1);
     const arr = value.split('');
     arr[index] = digit;
     const joined = arr.join('').slice(0, length);
     onChange(joined);
-    if (digit && index < length - 1) inputs[index + 1]?.current?.focus();
+    if (digit && index < length - 1) inputRefs.current[index + 1]?.focus();
   };
+
   const handleKey = (e, index) => {
-    if (e.nativeEvent.key === 'Backspace' && !value[index] && index > 0) inputs[index - 1]?.current?.focus();
+    if (e.nativeEvent.key === 'Backspace' && !value[index] && index > 0) inputRefs.current[index - 1]?.focus();
   };
+
   return (
     <View style={styles.row}>
-      {Array(length).fill(null).map((_, i) => (
-        <TextInput key={i} ref={inputs[i]} value={value[i] || ''} onChangeText={(t) => handleChange(t, i)} onKeyPress={(e) => handleKey(e, i)} keyboardType="number-pad" maxLength={1} style={[styles.box, value[i] ? styles.filled : styles.empty]} textAlign="center" />
+      {Array.from({ length }, (_, i) => (
+        <TextInput
+          key={i}
+          ref={(el) => { inputRefs.current[i] = el; }}
+          value={value[i] || ''}
+          onChangeText={(t) => handleChange(t, i)}
+          onKeyPress={(e) => handleKey(e, i)}
+          keyboardType="number-pad"
+          maxLength={1}
+          style={[styles.box, value[i] ? styles.filled : styles.empty]}
+          textAlign="center"
+        />
       ))}
     </View>
   );

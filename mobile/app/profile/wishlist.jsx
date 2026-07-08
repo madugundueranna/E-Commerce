@@ -21,11 +21,11 @@ export default function WishlistScreen() {
       <FlatList
         data={items}
         numColumns={2}
-        keyExtractor={(i) => i.product?.productId || i.product?._id?.toString()}
+        keyExtractor={(i) => i.wishlistId || i.product?.productId || String(i.wishlistId)}
         columnWrapperStyle={{ gap: 12, padding: 12 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         renderItem={({ item }) => <ProductCard product={item.product || item} inWishlist={true} onWishlistChange={refetch} style={{ flex: 1 }} />}
-        ListEmptyComponent={<EmptyState icon="heart-outline" title="Your wishlist is empty" message="Save products you love" cta="Start Shopping" onCta={() => router.push('/(tabs)/home')} />}
+        ListEmptyComponent={<EmptyState icon="favorite-border" title="Your wishlist is empty" message="Save products you love" cta="Start Shopping" onCta={() => router.push('/(tabs)/home')} />}
       />
     </View>
   );

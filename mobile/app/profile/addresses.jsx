@@ -1,7 +1,7 @@
 import { View, FlatList, TouchableOpacity, Text, ActivityIndicator } from 'react-native';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { MaterialIcons } from '@expo/vector-icons';
 import Header from '../../components/Header';
 import AddressCard from '../../components/AddressCard';
 import EmptyState from '../../components/EmptyState';
@@ -28,10 +28,10 @@ export default function AddressesScreen() {
         renderItem={({ item }) => (
           <AddressCard address={item} selected={item.isDefault} onSelect={() => defaultMutation.mutate(item.addressId)} onEdit={() => router.push({ pathname: '/profile/add-address', params: { addressId: item.addressId } })} />
         )}
-        ListEmptyComponent={<EmptyState icon="location-outline" title="No saved addresses" message="Add an address for faster checkout" cta="Add Address" onCta={() => router.push('/profile/add-address')} />}
+        ListEmptyComponent={<EmptyState icon="location-on" title="No saved addresses" message="Add an address for faster checkout" cta="Add Address" onCta={() => router.push('/profile/add-address')} />}
         ListFooterComponent={() => (
           <TouchableOpacity onPress={() => router.push('/profile/add-address')} className="flex-row items-center justify-center gap-2 border border-dashed border-gray-300 rounded-2xl py-4 mt-3">
-            <Ionicons name="add-circle-outline" size={20} color="#9CA3AF" />
+            <MaterialIcons name="add-circle-outline" size={20} color="#9CA3AF" />
             <Text className="text-gray-500 text-sm">Add New Address</Text>
           </TouchableOpacity>
         )}

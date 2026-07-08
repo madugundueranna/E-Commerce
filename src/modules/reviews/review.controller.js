@@ -7,7 +7,14 @@ import ApiError from '../../utils/ApiError.js';
 import { sendSuccess } from '../../common/Responses.js';
 import StatusCodes from '../../common/StatusCodes.js';
 
-const sanitize = ({ _id, __v, ...rest }) => rest;
+const sanitize = ({ _id, __v, helpfulBy, ...rest }) => rest;
+
+const REVIEW_SORT_MAP = {
+  most_recent:    { createdAt: -1 },
+  highest_rating: { rating: -1, createdAt: -1 },
+  lowest_rating:  { rating: 1,  createdAt: -1 },
+  most_helpful:   { helpfulCount: -1, createdAt: -1 },
+};
 
 const updateProductRating = async (productId) => {
   const stats = await Review.aggregate([
@@ -19,17 +26,19 @@ const updateProductRating = async (productId) => {
   await Product.findByIdAndUpdate(productId, { avgRating, ratingCount });
 };
 
+// ── Public: get paginated reviews for a product ────────────────────────────
 export const getProductReviews = async (req, res, next) => {
   try {
     const product = await Product.findOne({ productId: req.params.productId });
     if (!product) throw new ApiError(StatusCodes.NOT_FOUND, 'Product not found');
 
     const { page, limit, skip } = getOffsetPagination(req.query);
+    const sort = REVIEW_SORT_MAP[req.query.sort] || REVIEW_SORT_MAP.most_recent;
     const filter = { product: product._id, isApproved: true };
 
     const [reviews, total] = await Promise.all([
       Review.find(filter)
-        .sort({ createdAt: -1 })
+        .sort(sort)
         .skip(skip)
         .limit(limit)
         .populate('user', 'userId name avatar')
@@ -37,35 +46,68 @@ export const getProductReviews = async (req, res, next) => {
       Review.countDocuments(filter),
     ]);
 
-    sendSuccess(res, { data: { reviews: reviews.map(sanitize), pagination: buildPaginationMeta(total, page, limit) } });
+    sendSuccess(res, {
+      data: { reviews: reviews.map(sanitize), pagination: buildPaginationMeta(total, page, limit) },
+    });
   } catch (error) {
     next(error);
   }
 };
 
+// ── Public: rating breakdown summary for a product ─────────────────────────
+export const getRatingSummary = async (req, res, next) => {
+  try {
+    const product = await Product.findOne({ productId: req.params.productId });
+    if (!product) throw new ApiError(StatusCodes.NOT_FOUND, 'Product not found');
+
+    const breakdown = await Review.aggregate([
+      { $match: { product: product._id, isApproved: true } },
+      { $group: { _id: '$rating', count: { $sum: 1 } } },
+      { $sort: { _id: -1 } },
+    ]);
+
+    const total = breakdown.reduce((s, b) => s + b.count, 0);
+    const byRating = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    breakdown.forEach((b) => { byRating[b._id] = b.count; });
+
+    sendSuccess(res, {
+      data: {
+        avgRating: product.avgRating,
+        ratingCount: product.ratingCount,
+        breakdown: byRating,
+        total,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ── Auth: submit a new review ──────────────────────────────────────────────
 export const createReview = async (req, res, next) => {
   try {
-    const { rating, title, comment, orderId } = req.body;
+    const { rating, title, comment } = req.body;
 
     const product = await Product.findOne({ productId: req.params.productId });
     if (!product) throw new ApiError(StatusCodes.NOT_FOUND, 'Product not found');
 
-    const order = await Order.findOne({ orderId, user: req.user._id });
-    if (!order) throw new ApiError(StatusCodes.NOT_FOUND, 'Order not found');
-
-    const hasProduct = order.items.some((i) => i.product.toString() === product._id.toString());
-    if (!hasProduct) throw new ApiError(StatusCodes.BAD_REQUEST, 'This product is not in the specified order');
-
-    const isVerifiedPurchase = order.status === ORDER_STATUS.DELIVERED;
-    const images = (req.files || []).map((f) => ({ url: f.path, publicId: f.filename }));
-
     const existing = await Review.findOne({ user: req.user._id, product: product._id });
     if (existing) throw new ApiError(StatusCodes.CONFLICT, 'You have already reviewed this product');
+
+    // Auto-detect a delivered order that contains this product
+    const deliveredOrder = await Order.findOne({
+      user: req.user._id,
+      status: ORDER_STATUS.DELIVERED,
+      'items.product': product._id,
+    }).sort({ createdAt: -1 });
+
+    const isVerifiedPurchase = !!deliveredOrder;
+    const images = (req.files || []).map((f) => ({ url: f.path, publicId: f.filename }));
 
     const review = await Review.create({
       user: req.user._id,
       product: product._id,
-      order: order._id,
+      ...(deliveredOrder && { order: deliveredOrder._id }),
       rating,
       title,
       comment,
@@ -74,12 +116,100 @@ export const createReview = async (req, res, next) => {
     });
 
     await updateProductRating(product._id);
-    sendSuccess(res, { statusCode: StatusCodes.CREATED, message: 'Review submitted', data: { review: sanitize(review.toObject()) } });
+    sendSuccess(res, {
+      statusCode: StatusCodes.CREATED,
+      message: 'Review submitted',
+      data: { review: sanitize(review.toObject()) },
+    });
   } catch (error) {
     next(error);
   }
 };
 
+// ── Auth: update own review ────────────────────────────────────────────────
+export const updateReview = async (req, res, next) => {
+  try {
+    const { rating, title, comment } = req.body;
+
+    const review = await Review.findOne({
+      reviewId: req.params.reviewId,
+      user: req.user._id,
+    });
+    if (!review) throw new ApiError(StatusCodes.NOT_FOUND, 'Review not found');
+
+    if (rating !== undefined) review.rating = rating;
+    if (title !== undefined) review.title = title;
+    if (comment !== undefined) review.comment = comment;
+
+    // Replace images if new ones were uploaded; otherwise keep existing
+    const newImages = (req.files || []).map((f) => ({ url: f.path, publicId: f.filename }));
+    if (newImages.length > 0) review.images = newImages;
+
+    await review.save();
+    await updateProductRating(review.product);
+
+    sendSuccess(res, {
+      message: 'Review updated',
+      data: { review: sanitize(review.toObject()) },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ── Auth: delete own review ────────────────────────────────────────────────
+export const deleteReviewByUser = async (req, res, next) => {
+  try {
+    const review = await Review.findOneAndDelete({
+      reviewId: req.params.reviewId,
+      user: req.user._id,
+    });
+    if (!review) throw new ApiError(StatusCodes.NOT_FOUND, 'Review not found');
+
+    await updateProductRating(review.product);
+    sendSuccess(res, { message: 'Review deleted' });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ── Auth: toggle helpful on a review ──────────────────────────────────────
+export const markReviewHelpful = async (req, res, next) => {
+  try {
+    const review = await Review.findOne({ reviewId: req.params.reviewId });
+    if (!review) throw new ApiError(StatusCodes.NOT_FOUND, 'Review not found');
+
+    // Prevent the review author from marking their own review helpful
+    if (review.user.toString() === req.user._id.toString()) {
+      throw new ApiError(StatusCodes.BAD_REQUEST, 'You cannot mark your own review as helpful');
+    }
+
+    const alreadyVoted = (review.helpfulBy || []).some(
+      (id) => id.toString() === req.user._id.toString()
+    );
+
+    if (alreadyVoted) {
+      await Review.updateOne(
+        { _id: review._id },
+        { $pull: { helpfulBy: req.user._id }, $inc: { helpfulCount: -1 } }
+      );
+    } else {
+      await Review.updateOne(
+        { _id: review._id },
+        { $addToSet: { helpfulBy: req.user._id }, $inc: { helpfulCount: 1 } }
+      );
+    }
+
+    sendSuccess(res, {
+      message: alreadyVoted ? 'Helpful removed' : 'Marked as helpful',
+      data: { helpful: !alreadyVoted, helpfulCount: review.helpfulCount + (alreadyVoted ? -1 : 1) },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ── Admin: list all reviews ────────────────────────────────────────────────
 export const getAllReviews = async (req, res, next) => {
   try {
     const { page, limit, skip } = getOffsetPagination(req.query);
@@ -97,12 +227,15 @@ export const getAllReviews = async (req, res, next) => {
       Review.countDocuments(filter),
     ]);
 
-    sendSuccess(res, { data: { reviews: reviews.map(sanitize), pagination: buildPaginationMeta(total, page, limit) } });
+    sendSuccess(res, {
+      data: { reviews: reviews.map(sanitize), pagination: buildPaginationMeta(total, page, limit) },
+    });
   } catch (error) {
     next(error);
   }
 };
 
+// ── Admin: moderate (approve/hide) ────────────────────────────────────────
 export const moderateReview = async (req, res, next) => {
   try {
     const { isApproved } = req.body;
@@ -113,12 +246,16 @@ export const moderateReview = async (req, res, next) => {
     );
     if (!review) throw new ApiError(StatusCodes.NOT_FOUND, 'Review not found');
     await updateProductRating(review.product);
-    sendSuccess(res, { message: `Review ${isApproved ? 'approved' : 'hidden'}`, data: { review: sanitize(review.toObject()) } });
+    sendSuccess(res, {
+      message: `Review ${isApproved ? 'approved' : 'hidden'}`,
+      data: { review: sanitize(review.toObject()) },
+    });
   } catch (error) {
     next(error);
   }
 };
 
+// ── Admin: delete any review ───────────────────────────────────────────────
 export const deleteReview = async (req, res, next) => {
   try {
     const review = await Review.findOneAndDelete({ reviewId: req.params.reviewId });

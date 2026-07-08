@@ -25,7 +25,12 @@ import adminRoutes from './modules/admin/admin.routes.js';
 const app = express();
 
 app.use(helmet());
-// app.use(cors({ origin: process.env.CORS_ORIGIN, credentials: true }));
+app.use(cors({
+  origin: process.env.CORS_ORIGIN
+    ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim())
+    : ['http://localhost:3000', 'http://localhost:8081'],
+  credentials: true,
+}));
 app.use(compression());
 app.use(mongoSanitize());
 app.use(hpp());

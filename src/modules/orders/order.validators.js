@@ -1,4 +1,5 @@
 import { body, query } from 'express-validator';
+import { CANCEL_REASONS } from '../../common/Constants.js';
 
 export const RETURN_REASONS = ['Damaged product', 'Defective product', 'Incorrect item', 'No longer needed', 'Better price available', 'Other'];
 
@@ -6,10 +7,23 @@ export const placeOrderValidators = [
   body('addressId').trim().notEmpty().withMessage('addressId is required'),
   body('paymentMethod').isIn(['razorpay', 'cod']).withMessage('paymentMethod must be razorpay or cod'),
   body('couponCode').optional().trim().toUpperCase(),
+  // Razorpay payment proof — required when paymentMethod is 'razorpay', ignored for cod
+  body('razorpayPaymentId').optional().trim(),
+  body('razorpaySignature').optional().trim(),
+  body('razorpayOrderId').optional().trim(),
 ];
 
 export const cancelOrderValidators = [
-  body('reason').optional().trim(),
+  body('reason')
+    .trim()
+    .notEmpty().withMessage('Cancellation reason is required')
+    .isLength({ min: 3 }).withMessage('reason must be at least 3 characters')
+    .custom((value) => {
+      const predefined = CANCEL_REASONS.filter((r) => r !== 'Other');
+      if (predefined.includes(value)) return true;
+      if (value.length >= 3) return true;
+      throw new Error(`reason must be one of the allowed values or a custom reason of at least 3 characters`);
+    }),
 ];
 
 export const returnOrderValidators = [
@@ -19,6 +33,17 @@ export const returnOrderValidators = [
     .withMessage('Return reason is required')
     .isIn(RETURN_REASONS)
     .withMessage(`reason must be one of: ${RETURN_REASONS.join(', ')}`),
+];
+
+export const buyNowValidators = [
+  body('productId').trim().notEmpty().withMessage('productId is required'),
+  body('quantity').isInt({ min: 1, max: 99 }).withMessage('quantity must be 1–99').toInt(),
+  body('variant').optional().isObject().withMessage('variant must be an object'),
+  body('addressId').trim().notEmpty().withMessage('addressId is required'),
+  body('paymentMethod').isIn(['razorpay', 'cod']).withMessage('paymentMethod must be razorpay or cod'),
+  body('razorpayPaymentId').optional().trim(),
+  body('razorpaySignature').optional().trim(),
+  body('razorpayOrderId').optional().trim(),
 ];
 
 export const listOrderValidators = [

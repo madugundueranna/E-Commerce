@@ -1,3 +1,17 @@
+export const CANCEL_REASONS = [
+  'Ordered by mistake',
+  'Found a better price elsewhere',
+  'Delivery is taking too long',
+  'Changed my mind',
+  'Wrong product selected',
+  'Ordered the wrong quantity',
+  'Shipping charges are too high',
+  'Payment issue',
+  'Need to change the delivery address',
+  'Product no longer needed',
+  'Other',
+];
+
 export const ROLES = {
   USER: 'user',
   ADMIN: 'admin',
@@ -38,6 +52,29 @@ export const NOTIFICATION_TYPE = {
   PROMO: 'promo',
   SYSTEM: 'system',
   REVIEW: 'review',
+  PAYMENT: 'payment',
+  ACCOUNT: 'account',
+  WISHLIST: 'wishlist',
+  CART: 'cart',
+  OFFER: 'offer',
+};
+
+export const NOTIFICATION_REF_TYPE = {
+  ORDER: 'order',
+  PRODUCT: 'product',
+  PAYMENT: 'payment',
+  REVIEW: 'review',
+  CART: 'cart',
+  WISHLIST: 'wishlist',
+  ACCOUNT: 'account',
+  SUPPORT: 'support',
+};
+
+export const NOTIFICATION_PRIORITY = {
+  LOW: 'low',
+  NORMAL: 'normal',
+  HIGH: 'high',
+  URGENT: 'urgent',
 };
 
 export const ID_PREFIXES = {
@@ -50,6 +87,8 @@ export const ID_PREFIXES = {
   COUPON: 'CPN',
   ADDRESS: 'ADR',
   NOTIFICATION: 'NTF',
+  CART: 'CART',
+  WISHLIST: 'WISH',
 };
 
 export const CACHE_KEYS = {
@@ -89,4 +128,11 @@ export const NOTIFICATION_JOB_TYPES = {
   ORDER_STATUS: 'order-status',
   LOW_STOCK: 'low-stock',
   PROMO: 'promo',
+  PAYMENT_SUCCESS: 'payment-success',
+  PAYMENT_FAILED: 'payment-failed',
+  REFUND: 'refund',
+  ACCOUNT: 'account',
+  REVIEW: 'review',
+  WISHLIST_PRICE_DROP: 'wishlist-price-drop',
+  BACK_IN_STOCK: 'back-in-stock',
 };

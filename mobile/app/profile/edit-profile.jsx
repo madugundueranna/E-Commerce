@@ -24,7 +24,7 @@ export default function EditProfileScreen() {
     onSuccess: (d) => {
       const updated = d?.user || d;
       setUser(updated);
-      qc.setQueryData(['me'], d);
+      qc.invalidateQueries({ queryKey: ['me'] });
       showToast('Profile updated!');
       router.back();
     },

@@ -1,5 +1,5 @@
 import { View, Text } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { MaterialIcons } from '@expo/vector-icons';
 
 const STEPS = ['pending', 'confirmed', 'processing', 'shipped', 'out_for_delivery', 'delivered'];
 
@@ -16,7 +16,7 @@ export default function OrderStatusTimeline({ history = [], status }) {
           <View key={step} className="flex-row gap-4">
             <View className="items-center" style={{ width: 24 }}>
               <View className={`w-5 h-5 rounded-full border-2 items-center justify-center ${done ? 'bg-black border-black' : 'bg-white border-gray-200'}`}>
-                {done && <Ionicons name="checkmark" size={11} color="#fff" />}
+                {done && <MaterialIcons name="check" size={11} color="#fff" />}
               </View>
               {!isLast && <View className={`w-0.5 flex-1 ${done ? 'bg-black' : 'bg-gray-200'}`} style={{ minHeight: 24 }} />}
             </View>

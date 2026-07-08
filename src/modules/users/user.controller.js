@@ -27,8 +27,8 @@ export const updateMe = async (req, res, next) => {
   try {
     const { name, phone } = req.body;
     const updates = {};
-    if (name) updates.name = name;
-    if (phone) updates.phone = phone;
+    if (name !== undefined) updates.name = name;
+    if (phone !== undefined) updates.phone = phone;
 
     const user = await User.findByIdAndUpdate(req.user._id, updates, { new: true });
     await cacheDel(CACHE_KEYS.USER(req.user.userId));

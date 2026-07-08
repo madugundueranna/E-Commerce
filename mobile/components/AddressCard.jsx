@@ -1,5 +1,5 @@
 import { View, Text, TouchableOpacity } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { MaterialIcons } from '@expo/vector-icons';
 
 export default function AddressCard({ address, selected, onSelect, onEdit }) {
   return (
@@ -17,7 +17,7 @@ export default function AddressCard({ address, selected, onSelect, onEdit }) {
         </View>
         {onEdit && (
           <TouchableOpacity onPress={onEdit} className="w-8 h-8 items-center justify-center">
-            <Ionicons name="create-outline" size={18} color="#6B7280" />
+            <MaterialIcons name="edit" size={18} color="#6B7280" />
           </TouchableOpacity>
         )}
       </View>

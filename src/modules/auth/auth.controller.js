@@ -1,8 +1,8 @@
 import crypto from 'crypto';
 import User from '../users/user.model.js';
 import { signAccessToken, signRefreshToken, verifyRefreshToken } from '../../services/token.service.js';
-import { emailQueue } from '../../queues/index.js';
-import { EMAIL_JOB_TYPES } from '../../common/Constants.js';
+import { emailQueue, notificationQueue } from '../../queues/index.js';
+import { EMAIL_JOB_TYPES, NOTIFICATION_JOB_TYPES } from '../../common/Constants.js';
 import ApiError from '../../utils/ApiError.js';
 import { sendSuccess } from '../../common/Responses.js';
 import StatusCodes from '../../common/StatusCodes.js';
@@ -29,15 +29,10 @@ export const register = async (req, res, next) => {
 
     const otp = generateOtp();
     const expiresAt = new Date(Date.now() + (parseInt(process.env.OTP_TTL_MINUTES) || 10) * 60 * 1000);
-    console.log('[REGISTER] Creating user in DB...');
     const user = await User.create({ name, email, phone, password, otp: { code: otp, expiresAt } });
-    console.log('[REGISTER] User created OK, userId:', user.userId);
 
-    console.log('[REGISTER] Adding OTP job to email queue...');
     emailQueue.add(EMAIL_JOB_TYPES.OTP, { email, name, otp }).catch((err) => console.error('[REGISTER] OTP email queue error:', err.message));
-    console.log('[REGISTER] Queue job dispatched (fire-and-forget)');
 
-    console.log('[REGISTER] Sending success response...');
     sendSuccess(res, { statusCode: StatusCodes.CREATED, message: 'Registration successful. Check your email for OTP.', data: { userId: user.userId } });
     console.log('[REGISTER] Response sent OK');
   } catch (error) {
@@ -56,6 +51,8 @@ export const verifyOtp = async (req, res, next) => {
     user.isVerified = true;
     user.otp = undefined;
     await user.save();
+    // Welcome notification
+    notificationQueue.add(NOTIFICATION_JOB_TYPES.ACCOUNT, { userId: user._id, subType: 'welcome' }).catch(() => {});
     const { accessToken, refreshToken } = await issueTokens(user);
     sendSuccess(res, { message: 'Email verified successfully', data: { user: user.toPublic(), accessToken, refreshToken } });
   } catch (error) {
@@ -84,6 +81,9 @@ export const resendOtp = async (req, res, next) => {
     const expiresAt = new Date(Date.now() + (parseInt(process.env.OTP_TTL_MINUTES) || 10) * 60 * 1000);
     user.otp = { code: otp, expiresAt };
     await user.save();
+    console.log(`\n=============================`);
+    console.log(`  OTP for ${email}: ${otp}`);
+    console.log(`=============================\n`);
     emailQueue.add(EMAIL_JOB_TYPES.OTP, { email, name: user.name, otp }).catch((err) => console.error('OTP email queue error:', err.message));
     sendSuccess(res, { message: 'If the email exists and is unverified, an OTP has been sent.' });
   } catch (error) {
@@ -94,16 +94,37 @@ export const resendOtp = async (req, res, next) => {
 export const login = async (req, res, next) => {
   try {
     const { email, password } = req.body;
+    console.log('[LOGIN] Attempt for email:', email);
+
     const user = await User.findOne({ email }).select('+password');
-    if (!user || !(await user.comparePassword(password))) {
+    console.log('[LOGIN] User found:', user ? `${user.userId} verified=${user.isVerified} active=${user.isActive} hasPassword=${!!user.password}` : 'NOT FOUND');
+
+    if (!user) {
+      console.log('[LOGIN] FAIL: no user with that email');
       throw new ApiError(StatusCodes.UNAUTHORIZED, 'Invalid credentials');
     }
-    if (!user.isVerified) throw new ApiError(StatusCodes.FORBIDDEN, 'Email not verified');
-    if (!user.isActive) throw new ApiError(StatusCodes.FORBIDDEN, 'Account is banned');
+
+    const passwordMatch = await user.comparePassword(password);
+    console.log('[LOGIN] Password match:', passwordMatch);
+    if (!passwordMatch) {
+      console.log('[LOGIN] FAIL: wrong password');
+      throw new ApiError(StatusCodes.UNAUTHORIZED, 'Invalid credentials');
+    }
+
+    if (!user.isVerified) {
+      console.log('[LOGIN] FAIL: email not verified');
+      throw new ApiError(StatusCodes.FORBIDDEN, 'Email not verified');
+    }
+    if (!user.isActive) {
+      console.log('[LOGIN] FAIL: account banned');
+      throw new ApiError(StatusCodes.FORBIDDEN, 'Account is banned');
+    }
 
     const { accessToken, refreshToken } = await issueTokens(user);
+    console.log('[LOGIN] OK — tokens issued for', user.userId);
     sendSuccess(res, { message: 'Login successful', data: { accessToken, refreshToken, user: user.toPublic() } });
   } catch (error) {
+    console.error('[LOGIN] ERROR:', error.message);
     next(error);
   }
 };
@@ -168,6 +189,8 @@ export const resetPassword = async (req, res, next) => {
     user.otp = undefined;
     user.refreshTokens = [];
     await user.save();
+    // Password reset notification
+    notificationQueue.add(NOTIFICATION_JOB_TYPES.ACCOUNT, { userId: user._id, subType: 'password_reset' }).catch(() => {});
     sendSuccess(res, { message: 'Password reset successfully. Please log in again.' });
   } catch (error) {
     next(error);

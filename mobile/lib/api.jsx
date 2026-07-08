@@ -1,8 +1,23 @@
 import axios from 'axios';
+import Constants from 'expo-constants';
 import { getAccessToken, getRefreshToken, saveTokens, clearTokens } from './storage';
 import { router } from 'expo-router';
 
-const BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:5000/api';
+const API_PORT = 5000;
+
+function resolveBaseUrl() {
+  if (process.env.EXPO_PUBLIC_API_URL) return process.env.EXPO_PUBLIC_API_URL;
+
+  // Derive the dev machine's LAN IP from the Metro bundler host, so no
+  // manual IP needs to be kept in sync with DHCP changes during development.
+  const hostUri = Constants.expoConfig?.hostUri || Constants.expoGoConfig?.debuggerHost;
+  const host = hostUri?.split(':')?.[0];
+  if (host) return `http://${host}:${API_PORT}/api`;
+
+  return 'http://10.0.2.2:5000/api';
+}
+
+const BASE_URL = resolveBaseUrl();
 const api = axios.create({ baseURL: BASE_URL, timeout: 15000 });
 
 let isRefreshing = false;
@@ -48,7 +63,7 @@ api.interceptors.response.use(
       }
     }
     const err = error.response?.data || {};
-    return Promise.reject({ status: error.response?.status, message: err.message || 'Something went eranna', errors: err.errors || [] });
+    return Promise.reject({ status: error.response?.status, message: err.message || 'Something went wrong', errors: err.errors || [] });
   }
 );
 

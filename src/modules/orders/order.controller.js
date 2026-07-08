@@ -1,12 +1,14 @@
+import crypto from 'crypto';
 import Cart from '../cart/cart.model.js';
 import Order from './order.model.js';
 import Address from '../addresses/address.model.js';
+import Product from '../products/product.model.js';
 import Coupon from '../coupons/coupon.model.js';
 import Payment from '../payments/payment.model.js';
-import razorpay from '../../config/razorpay.js';
 import { decrementStock, restoreStock, checkLowStock, pushOrderStatusNotification, sendOrderEmail, initiateRefund } from './order.service.js';
+import { notificationQueue } from '../../queues/index.js';
 import { getOffsetPagination, buildPaginationMeta } from '../../utils/pagination.js';
-import { ORDER_STATUS, PAYMENT_STATUS, PAYMENT_METHOD, EMAIL_JOB_TYPES } from '../../common/Constants.js';
+import { ORDER_STATUS, PAYMENT_STATUS, PAYMENT_METHOD, EMAIL_JOB_TYPES, NOTIFICATION_JOB_TYPES } from '../../common/Constants.js';
 import { generatePaymentId } from '../../utils/idGenerator.js';
 import ApiError from '../../utils/ApiError.js';
 import { sendSuccess } from '../../common/Responses.js';
@@ -23,18 +25,50 @@ const sanitize = ({ _id, __v, ...rest }) => rest;
 
 export const placeOrder = async (req, res, next) => {
   try {
-    const { addressId, paymentMethod, couponCode } = req.body;
+    const { addressId, paymentMethod, couponCode, razorpayPaymentId, razorpaySignature, razorpayOrderId } = req.body;
 
-    const cart = await Cart.findOne({ user: req.user._id }).populate('items.product').populate('coupon');
-    if (!cart || cart.items.length === 0) throw new ApiError(StatusCodes.BAD_REQUEST, 'Cart is empty');
+    const cart = await Cart.findOne({ user: req.user._id }).populate('coupon');
+    // Drop legacy items that pre-date the productId snapshot migration
+    const validItems = (cart?.items || []).filter((i) => i.productId);
+    if (!cart || validItems.length === 0) throw new ApiError(StatusCodes.BAD_REQUEST, 'Cart is empty');
 
     const address = await Address.findOne({ addressId, user: req.user._id });
     if (!address) throw new ApiError(StatusCodes.NOT_FOUND, 'Address not found');
 
-    const orderItems = cart.items.map((item) => ({
-      product: item.product._id,
-      name: item.product.name,
-      image: item.product.thumbnail,
+    // For Razorpay: verify payment signature BEFORE creating any DB records.
+    // The Razorpay order was created earlier via POST /payments/razorpay/initiate.
+    if (paymentMethod === PAYMENT_METHOD.RAZORPAY) {
+      if (!razorpayPaymentId || !razorpaySignature || !razorpayOrderId) {
+        throw new ApiError(StatusCodes.BAD_REQUEST, 'Payment proof is required (razorpayPaymentId, razorpaySignature, razorpayOrderId)');
+      }
+      const expectedSignature = crypto
+        .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+        .update(`${razorpayOrderId}|${razorpayPaymentId}`)
+        .digest('hex');
+      if (expectedSignature !== razorpaySignature) {
+        throw new ApiError(StatusCodes.BAD_REQUEST, 'Payment verification failed — invalid signature');
+      }
+    }
+
+    // Cart items now store productId (custom string) + name/thumbnail snapshots.
+    // Batch-lookup the internal ObjectIds needed by the Order and stock-decrement logic.
+    const cartProductIds = validItems.map((i) => i.productId);
+    const productDocs = await Product.find({ productId: { $in: cartProductIds } })
+      .select('_id productId stock')
+      .lean();
+    const productMap = Object.fromEntries(productDocs.map((p) => [p.productId, p]));
+
+    // Validate every product is still found (handles deleted products)
+    for (const item of validItems) {
+      if (!productMap[item.productId]) {
+        throw new ApiError(StatusCodes.BAD_REQUEST, `Product "${item.name}" is no longer available`);
+      }
+    }
+
+    const orderItems = validItems.map((item) => ({
+      product: productMap[item.productId]._id,  // ObjectId for Order schema
+      name: item.name,
+      image: item.thumbnail,
       price: item.price,
       quantity: item.quantity,
       variant: item.variant,
@@ -66,6 +100,9 @@ export const placeOrder = async (req, res, next) => {
       country: address.country,
     };
 
+    // Both methods produce a CONFIRMED order:
+    // - COD: confirmed on placement
+    // - Razorpay: signature was verified above, so payment is already captured
     const order = await Order.create({
       user: req.user._id,
       items: orderItems,
@@ -75,58 +112,149 @@ export const placeOrder = async (req, res, next) => {
       tax: cart.tax,
       total: cart.total,
       coupon: couponSnapshot,
-      status: paymentMethod === PAYMENT_METHOD.COD ? ORDER_STATUS.CONFIRMED : ORDER_STATUS.PENDING,
-      statusHistory: [{ status: paymentMethod === PAYMENT_METHOD.COD ? ORDER_STATUS.CONFIRMED : ORDER_STATUS.PENDING }],
+      status: ORDER_STATUS.CONFIRMED,
+      statusHistory: [{ status: ORDER_STATUS.CONFIRMED }],
     });
 
-    let razorpayOrderId;
-    if (paymentMethod === PAYMENT_METHOD.RAZORPAY) {
-      const rpOrder = await razorpay.orders.create({
-        amount: cart.total,
-        currency: 'INR',
-        receipt: order.orderId,
-      });
-      razorpayOrderId = rpOrder.id;
-      const payment = await Payment.create({
-        paymentId: generatePaymentId(),
-        order: order._id,
-        user: req.user._id,
-        razorpayOrderId: rpOrder.id,
-        method: PAYMENT_METHOD.RAZORPAY,
-        amount: cart.total,
-        status: PAYMENT_STATUS.PENDING,
-      });
-      order.payment = payment._id;
-      await order.save();
-    } else {
-      const payment = await Payment.create({
-        paymentId: generatePaymentId(),
-        order: order._id,
-        user: req.user._id,
-        method: PAYMENT_METHOD.COD,
-        amount: cart.total,
-        status: PAYMENT_STATUS.PENDING,
-      });
-      order.payment = payment._id;
-      await order.save();
-    }
+    const paymentDoc = await Payment.create({
+      paymentId: generatePaymentId(),
+      order: order._id,
+      user: req.user._id,
+      method: paymentMethod === PAYMENT_METHOD.RAZORPAY ? PAYMENT_METHOD.RAZORPAY : PAYMENT_METHOD.COD,
+      amount: cart.total,
+      status: paymentMethod === PAYMENT_METHOD.RAZORPAY ? PAYMENT_STATUS.PAID : PAYMENT_STATUS.PENDING,
+      ...(paymentMethod === PAYMENT_METHOD.RAZORPAY && { razorpayOrderId, razorpayPaymentId, razorpaySignature }),
+    });
+    await Order.findByIdAndUpdate(order._id, { payment: paymentDoc._id });
 
-    await Cart.findOneAndUpdate({ user: req.user._id }, { items: [], coupon: undefined, subtotal: 0, discount: 0, tax: 0, total: 0 });
+    await Cart.findOneAndUpdate(
+      { user: req.user._id },
+      { items: [], coupon: undefined, subtotal: 0, discount: 0, tax: 0, total: 0 }
+    );
 
-    if (paymentMethod === PAYMENT_METHOD.COD) {
-      await sendOrderEmail(EMAIL_JOB_TYPES.ORDER_CONFIRMED, { user: req.user, order });
-    }
-
+    await sendOrderEmail(EMAIL_JOB_TYPES.ORDER_CONFIRMED, { user: req.user, order });
     await checkLowStock(orderItems);
+
+    if (paymentMethod === PAYMENT_METHOD.RAZORPAY) {
+      notificationQueue.add(NOTIFICATION_JOB_TYPES.PAYMENT_SUCCESS, {
+        userId: req.user._id,
+        orderId: order.orderId,
+        amount: cart.total,
+        paymentId: razorpayPaymentId,
+      }).catch(() => {});
+      notificationQueue.add(NOTIFICATION_JOB_TYPES.ORDER_STATUS, {
+        userId: req.user._id,
+        orderId: order.orderId,
+        status: ORDER_STATUS.CONFIRMED,
+      }).catch(() => {});
+    }
 
     sendSuccess(res, {
       statusCode: StatusCodes.CREATED,
       message: 'Order placed',
-      data: {
+      data: { orderId: order.orderId, total: order.total },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const buyNow = async (req, res, next) => {
+  try {
+    const { productId, quantity, variant, addressId, paymentMethod, razorpayPaymentId, razorpaySignature, razorpayOrderId } = req.body;
+
+    const product = await Product.findOne({ productId, isActive: true });
+    if (!product) throw new ApiError(StatusCodes.NOT_FOUND, 'Product not found');
+    if (product.stock < quantity) throw new ApiError(StatusCodes.BAD_REQUEST, `Only ${product.stock} unit${product.stock === 1 ? '' : 's'} available`);
+
+    const address = await Address.findOne({ addressId, user: req.user._id });
+    if (!address) throw new ApiError(StatusCodes.NOT_FOUND, 'Address not found');
+
+    // Verify Razorpay payment signature BEFORE creating any DB records
+    if (paymentMethod === PAYMENT_METHOD.RAZORPAY) {
+      if (!razorpayPaymentId || !razorpaySignature || !razorpayOrderId) {
+        throw new ApiError(StatusCodes.BAD_REQUEST, 'Payment proof is required (razorpayPaymentId, razorpaySignature, razorpayOrderId)');
+      }
+      const expectedSignature = crypto
+        .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+        .update(`${razorpayOrderId}|${razorpayPaymentId}`)
+        .digest('hex');
+      if (expectedSignature !== razorpaySignature) {
+        throw new ApiError(StatusCodes.BAD_REQUEST, 'Payment verification failed — invalid signature');
+      }
+    }
+
+    const orderItem = {
+      product: product._id,
+      name: product.name,
+      image: product.thumbnail,
+      price: product.price,
+      quantity,
+      variant: variant || undefined,
+    };
+
+    await decrementStock([orderItem]);
+
+    const subtotal = product.price * quantity;
+    const tax = Math.round(subtotal * 0.18);
+    const total = subtotal + tax;
+
+    const shippingAddress = {
+      fullName: address.fullName,
+      phone: address.phone,
+      addressLine1: address.addressLine1,
+      addressLine2: address.addressLine2,
+      city: address.city,
+      state: address.state,
+      pincode: address.pincode,
+      country: address.country,
+    };
+
+    const order = await Order.create({
+      user: req.user._id,
+      items: [orderItem],
+      shippingAddress,
+      subtotal,
+      discount: 0,
+      tax,
+      total,
+      status: ORDER_STATUS.CONFIRMED,
+      statusHistory: [{ status: ORDER_STATUS.CONFIRMED }],
+    });
+
+    const paymentDoc = await Payment.create({
+      paymentId: generatePaymentId(),
+      order: order._id,
+      user: req.user._id,
+      method: paymentMethod === PAYMENT_METHOD.RAZORPAY ? PAYMENT_METHOD.RAZORPAY : PAYMENT_METHOD.COD,
+      amount: total,
+      status: paymentMethod === PAYMENT_METHOD.RAZORPAY ? PAYMENT_STATUS.PAID : PAYMENT_STATUS.PENDING,
+      ...(paymentMethod === PAYMENT_METHOD.RAZORPAY && { razorpayOrderId, razorpayPaymentId, razorpaySignature }),
+    });
+    order.payment = paymentDoc._id;
+    await order.save();
+
+    await sendOrderEmail(EMAIL_JOB_TYPES.ORDER_CONFIRMED, { user: req.user, order });
+    await checkLowStock([orderItem]);
+
+    if (paymentMethod === PAYMENT_METHOD.RAZORPAY) {
+      notificationQueue.add(NOTIFICATION_JOB_TYPES.PAYMENT_SUCCESS, {
+        userId: req.user._id,
         orderId: order.orderId,
-        total: order.total,
-        ...(razorpayOrderId && { razorpayOrderId, keyId: process.env.RAZORPAY_KEY_ID }),
-      },
+        amount: total,
+        paymentId: razorpayPaymentId,
+      }).catch(() => {});
+      notificationQueue.add(NOTIFICATION_JOB_TYPES.ORDER_STATUS, {
+        userId: req.user._id,
+        orderId: order.orderId,
+        status: ORDER_STATUS.CONFIRMED,
+      }).catch(() => {});
+    }
+
+    sendSuccess(res, {
+      statusCode: StatusCodes.CREATED,
+      message: 'Order placed',
+      data: { orderId: order.orderId, total: order.total },
     });
   } catch (error) {
     next(error);
@@ -186,7 +314,7 @@ export const cancelOrder = async (req, res, next) => {
 
     await restoreStock(order.items);
     order.status = ORDER_STATUS.CANCELED;
-    order.cancelReason = req.body.reason || 'Canceled by customer';
+    order.cancelReason = req.body.reason;
     order.statusHistory.push({ status: ORDER_STATUS.CANCELED, note: order.cancelReason });
     await order.save();
 

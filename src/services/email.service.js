@@ -1,22 +1,22 @@
 import nodemailer from 'nodemailer';
 
 const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-  port: parseInt(process.env.SMTP_PORT) || 587,
+  host: process.env.BREVO_HOST || 'smtp-relay.brevo.com',
+  port: parseInt(process.env.BREVO_PORT) || 587,
   secure: false,
   auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASS,
+    user: process.env.BREVO_USER,
+    pass: process.env.BREVO_SMTP_KEY,
   },
 });
 
+const FROM_ADDRESS = process.env.BREVO_FROM || `ShopApp <${process.env.BREVO_USER}>`;
+
 export const sendEmail = async ({ to, subject, html }) => {
-  console.log('[EMAIL] Sending to:', to, '| subject:', subject);
-  await transporter.sendMail({
-    from: process.env.SMTP_FROM,
-    to,
-    subject,
-    html,
-  });
-  console.log('[EMAIL] Sent OK to:', to);
+  try {
+    await transporter.sendMail({ from: FROM_ADDRESS, to, subject, html });
+  } catch (err) {
+    console.error('[EMAIL] Failed to send to:', to, '|', err.message);
+    throw err;
+  }
 };

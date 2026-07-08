@@ -11,19 +11,31 @@ import { showToast } from '../../components/Toast';
 export default function ChangePasswordScreen() {
   const [form, setForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [errors, setErrors] = useState({});
-  const set = (key) => (val) => setForm((f) => ({ ...f, [key]: val }));
+  const set = (key) => (val) => {
+    setForm((f) => ({ ...f, [key]: val }));
+    if (errors[key]) setErrors((e) => ({ ...e, [key]: undefined }));
+  };
 
   const mutation = useMutation({
-    mutationFn: () => {
-      if (form.newPassword !== form.confirmPassword) throw { message: 'Passwords do not match', errors: [{ field: 'confirmPassword', message: 'Does not match' }] };
-      return changePassword({ currentPassword: form.currentPassword, newPassword: form.newPassword });
-    },
+    mutationFn: () => changePassword({ currentPassword: form.currentPassword, newPassword: form.newPassword }),
     onSuccess: () => { showToast('Password changed!'); router.back(); },
     onError: (err) => {
       if (err.errors?.length) { const map = {}; err.errors.forEach((e) => { map[e.field] = e.message; }); setErrors(map); }
       else showToast(err.message || 'Error', 'error');
     },
   });
+
+  const handleSubmit = () => {
+    const errs = {};
+    if (!form.currentPassword) errs.currentPassword = 'Current password is required';
+    if (!form.newPassword) errs.newPassword = 'New password is required';
+    else if (form.newPassword.length < 8) errs.newPassword = 'Password must be at least 8 characters';
+    if (!form.confirmPassword) errs.confirmPassword = 'Please confirm your new password';
+    else if (form.newPassword !== form.confirmPassword) errs.confirmPassword = 'Passwords do not match';
+    if (Object.keys(errs).length) { setErrors(errs); return; }
+    setErrors({});
+    mutation.mutate();
+  };
 
   return (
     <KeyboardAvoidingView className="flex-1 bg-gray-50" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -36,7 +48,7 @@ export default function ChangePasswordScreen() {
         </View>
       </ScrollView>
       <View className="absolute bottom-0 left-0 right-0 px-4 py-4 bg-white border-t border-gray-100">
-        <PrimaryButton title="Update Password" loading={mutation.isPending} onPress={() => mutation.mutate()} />
+        <PrimaryButton title="Update Password" loading={mutation.isPending} onPress={handleSubmit} />
       </View>
     </KeyboardAvoidingView>
   );
