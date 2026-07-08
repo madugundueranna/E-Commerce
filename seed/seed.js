@@ -1,11 +1,21 @@
-import 'dotenv/config';
 import mongoose from 'mongoose';
 import bcrypt from 'bcrypt';
-
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/ecommerce';
+import { runScript, Summary } from './db.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-const oid = () => new mongoose.Types.ObjectId();
+// Deterministic _id per (collection, index) so re-running the seed upserts the
+// same 200 logical records instead of creating fresh random ones each time.
+// Each collection gets its own namespace byte so ids never collide across collections.
+const COLLECTION_NAMESPACE = {
+  users: 0x01, categories: 0x02, products: 0x03, addresses: 0x04, coupons: 0x05,
+  orders: 0x06, payments: 0x07, carts: 0x08, wishlists: 0x09, reviews: 0x0a, notifications: 0x0b,
+};
+const detIds = (namespace, count) => {
+  const ns = COLLECTION_NAMESPACE[namespace];
+  return Array.from({ length: count }, (_, i) =>
+    new mongoose.Types.ObjectId(`${ns.toString(16).padStart(2, '0')}${(i + 1).toString(16).padStart(22, '0')}`)
+  );
+};
 const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];
 const pickN = (arr, n) => [...arr].sort(() => 0.5 - Math.random()).slice(0, n);
@@ -591,35 +601,76 @@ const productImg = (type, w = 600, h = 600) => {
 
 const avatarImg = i => `https://api.dicebear.com/7.x/initials/svg?seed=${i}`;
 
-// ─── MAIN ─────────────────────────────────────────────────────────────────────
-async function main() {
-  await mongoose.connect(MONGODB_URI);
-  console.log('Connected to MongoDB:', MONGODB_URI);
+// ─── Bulk upsert helper ─────────────────────────────────────────────────────
+// Each doc carries a deterministic _id (see detIds above), so re-running the
+// seed always targets the same 200 logical records per collection: existing
+// records are updated in place via upsert, nothing is ever duplicated.
+const summary = new Summary('Database seed');
 
-  // Drop existing collections
-  const collections = ['users','categories','products','addresses','coupons',
-    'carts','wishlists','orders','payments','reviews','notifications'];
-  for (const col of collections) {
-    try { await mongoose.connection.collection(col).drop(); } catch {}
+async function insertBulk(Model, label, docs, requiredFields = []) {
+  summary.processed += docs.length;
+
+  const ops = [];
+  for (const doc of docs) {
+    const missing = requiredFields.filter((f) => doc[f] === undefined || doc[f] === null);
+    if (missing.length > 0) {
+      console.warn(`  ⚠ Skipping invalid ${label} doc (missing: ${missing.join(', ')})`);
+      summary.failed++;
+      continue;
+    }
+    const { _id, ...rest } = doc;
+    ops.push({
+      updateOne: {
+        filter: { _id },
+        update: { $set: rest },
+        upsert: true,
+      },
+    });
   }
-  console.log('🗑  Cleared all collections');
+
+  if (ops.length === 0) {
+    console.warn(`  ⚠ No valid ${label} docs to upsert`);
+    return;
+  }
+
+  try {
+    const result = await Model.collection.bulkWrite(ops, { ordered: false });
+    const inserted = result.upsertedCount ?? 0;
+    const updated = result.modifiedCount ?? 0;
+    const skipped = (result.matchedCount ?? 0) - updated;
+    summary.inserted += inserted;
+    summary.updated += updated;
+    summary.skipped += skipped;
+    console.log(`${label}: ${inserted} inserted, ${updated} updated, ${skipped} unchanged`);
+  } catch (err) {
+    const failedCount = err.writeErrors?.length ?? ops.length;
+    const okCount = ops.length - failedCount;
+    summary.inserted += err.result?.upsertedCount ?? 0;
+    summary.updated += err.result?.modifiedCount ?? 0;
+    summary.failed += failedCount;
+    console.error(`  ✗ ${label}: ${okCount} succeeded, ${failedCount} failed — ${err.message}`);
+  }
+}
+
+// ─── MAIN ─────────────────────────────────────────────────────────────────────
+async function seed() {
 
   // ─── Pre-generate ObjectIds ────────────────────────────────────────────────
-  const userIds    = Array.from({ length:200 }, () => oid());
-  const catIds     = Array.from({ length:200 }, () => oid());
-  const prodIds    = Array.from({ length:200 }, () => oid());
-  const addrIds    = Array.from({ length:200 }, () => oid());
-  const couponIds  = Array.from({ length:200 }, () => oid());
-  const orderIds   = Array.from({ length:200 }, () => oid());
-  const payIds     = Array.from({ length:200 }, () => oid());
-  const reviewIds  = Array.from({ length:200 }, () => oid());
-  const notifIds   = Array.from({ length:200 }, () => oid());
-  const cartIds    = Array.from({ length:200 }, () => oid());
-  const wishIds    = Array.from({ length:200 }, () => oid());
+  const userIds    = detIds('users', 200);
+  const catIds     = detIds('categories', 200);
+  const prodIds    = detIds('products', 200);
+  const addrIds    = detIds('addresses', 200);
+  const couponIds  = detIds('coupons', 200);
+  const orderIds   = detIds('orders', 200);
+  const payIds     = detIds('payments', 200);
+  const reviewIds  = detIds('reviews', 200);
+  const notifIds   = detIds('notifications', 200);
+  const cartIds    = detIds('carts', 200);
+  const wishIds    = detIds('wishlists', 200);
 
   // Hash password once — all users share Password@123
   const hashedPass = await bcrypt.hash('Password@123', 10);
-  console.log('🔐 Passwords hashed');
+  console.log('Passwords hashed');
 
   // ── 1. USERS ────────────────────────────────────────────────────────────────
   const usedEmails = new Set();
@@ -669,8 +720,7 @@ async function main() {
     };
   });
 
-  await User.insertMany(users, { ordered: false });
-  console.log(`👤 Inserted ${users.length} users`);
+  await insertBulk(User, 'Users', users, ['userId', 'name', 'email', 'phone', 'password']);
 
   // ── 2. CATEGORIES ──────────────────────────────────────────────────────────
   const usedSlugs = new Set();
@@ -703,8 +753,7 @@ async function main() {
     };
   });
 
-  await Category.insertMany(categories, { ordered: false });
-  console.log(`📁 Inserted ${categories.length} categories`);
+  await insertBulk(Category, 'Categories', categories, ['categoryId', 'name', 'slug']);
 
   // ── 3. PRODUCTS ────────────────────────────────────────────────────────────
   const usedSkus   = new Set();
@@ -831,8 +880,7 @@ async function main() {
     };
   });
 
-  await Product.insertMany(products, { ordered: false });
-  console.log(`📦 Inserted ${products.length} products`);
+  await insertBulk(Product, 'Products', products, ['productId', 'name', 'slug', 'category', 'price', 'sku']);
 
   // ── 4. ADDRESSES ───────────────────────────────────────────────────────────
   const addresses = addrIds.map((aid, i) => {
@@ -859,8 +907,7 @@ async function main() {
     };
   });
 
-  await Address.insertMany(addresses, { ordered: false });
-  console.log(`🏠 Inserted ${addresses.length} addresses`);
+  await insertBulk(Address, 'Addresses', addresses, ['addressId', 'user', 'fullName', 'phone']);
 
   // ── 5. COUPONS ─────────────────────────────────────────────────────────────
   const usedCodes = new Set();
@@ -896,8 +943,7 @@ async function main() {
     };
   });
 
-  await Coupon.insertMany(coupons, { ordered: false });
-  console.log(`🎟  Inserted ${coupons.length} coupons`);
+  await insertBulk(Coupon, 'Coupons', coupons, ['couponId', 'code', 'type', 'value']);
 
   // ── 6. ORDERS + PAYMENTS ───────────────────────────────────────────────────
   // Build a list of which user gets which order
@@ -1029,10 +1075,8 @@ async function main() {
     paymentDocs.push(payDoc);
   }
 
-  await Order.insertMany(orderDocs, { ordered: false });
-  await Payment.insertMany(paymentDocs, { ordered: false });
-  console.log(`🧾 Inserted ${orderDocs.length} orders`);
-  console.log(`💳 Inserted ${paymentDocs.length} payments`);
+  await insertBulk(Order, 'Orders', orderDocs, ['orderId', 'user', 'items', 'total']);
+  await insertBulk(Payment, 'Payments', paymentDocs, ['paymentId', 'order', 'user', 'amount']);
 
   // ── 7. CARTS ───────────────────────────────────────────────────────────────
   // Track used cartIds to avoid duplicates in seed data
@@ -1075,8 +1119,7 @@ async function main() {
     };
   });
 
-  await Cart.insertMany(carts, { ordered: false });
-  console.log(`🛒 Inserted ${carts.length} carts`);
+  await insertBulk(Cart, 'Carts', carts, ['cartId', 'user']);
 
   // ── 8. WISHLISTS ───────────────────────────────────────────────────────────
   // Each user i wishlists product (i + offset) % 200 — guarantees unique (user,product)
@@ -1097,8 +1140,7 @@ async function main() {
     };
   });
 
-  await Wishlist.insertMany(wishlists, { ordered: false });
-  console.log(`❤️  Inserted ${wishlists.length} wishlists`);
+  await insertBulk(Wishlist, 'Wishlists', wishlists, ['wishlistId', 'user', 'product']);
 
   // ── 9. REVIEWS ─────────────────────────────────────────────────────────────
   // user[i] reviews product[i] — all unique (user, product) pairs
@@ -1135,8 +1177,7 @@ async function main() {
     };
   });
 
-  await Review.insertMany(reviews, { ordered: false });
-  console.log(`⭐ Inserted ${reviews.length} reviews`);
+  await insertBulk(Review, 'Reviews', reviews, ['reviewId', 'user', 'product', 'rating']);
 
   // ── 10. NOTIFICATIONS ──────────────────────────────────────────────────────
   const notifTypes = ['order','order','order','promo','promo','system','review'];
@@ -1163,8 +1204,7 @@ async function main() {
     };
   });
 
-  await Notification.insertMany(notifications, { ordered: false });
-  console.log(`🔔 Inserted ${notifications.length} notifications`);
+  await insertBulk(Notification, 'Notifications', notifications, ['notificationId', 'user', 'type']);
 
   // ── Summary ────────────────────────────────────────────────────────────────
   console.log('\n✅ Seed complete!');
@@ -1185,12 +1225,7 @@ async function main() {
   console.log('  Admin  : admin@shopapp.com / Password@123');
   console.log('  User   : (any seeded user email) / Password@123');
 
-  await mongoose.disconnect();
-  console.log('\n👋 Disconnected from MongoDB');
+  summary.print();
 }
 
-main().catch(err => {
-  console.error('❌ Seed failed:', err.message);
-  console.error(err.stack);
-  process.exit(1);
-});
+runScript(seed);

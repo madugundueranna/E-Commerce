@@ -1,7 +1,5 @@
-import 'dotenv/config';
 import mongoose from 'mongoose';
-
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/ecommerce';
+import { runScript, Summary } from './db.js';
 
 const CATEGORY_IMAGES = {
   'Electronics':
@@ -36,25 +34,64 @@ const CATEGORY_IMAGES = {
     'https://images.unsplash.com/photo-1523170335258-f5ed11844a49?w=400&h=300&fit=crop&auto=format&q=80',
 };
 
-async function main() {
-  await mongoose.connect(MONGODB_URI);
-  console.log('Connected to MongoDB');
+const isValidEntry = (name, image) =>
+  typeof name === 'string' && name.trim().length > 0 &&
+  typeof image === 'string' && /^https?:\/\//.test(image);
 
+async function patchCategoryImages() {
   const col = mongoose.connection.collection('categories');
-  let updated = 0;
+  const summary = new Summary('Category image patch');
 
-  for (const [name, image] of Object.entries(CATEGORY_IMAGES)) {
-    const result = await col.updateOne({ name }, { $set: { image } });
-    if (result.matchedCount > 0) {
-      console.log(`  ✔ ${name}`);
-      updated++;
-    } else {
-      console.warn(`  ✗ Not found: ${name}`);
+  const entries = Object.entries(CATEGORY_IMAGES);
+  const ops = [];
+
+  for (const [name, image] of entries) {
+    summary.processed++;
+
+    if (!isValidEntry(name, image)) {
+      console.warn(`  ⚠ Skipping invalid entry: ${name}`);
+      summary.failed++;
+      continue;
     }
+
+    // Update-only upsert: matches by name, sets image only — leaves every
+    // other field (slug, description, parent, isActive, ...) untouched.
+    ops.push({
+      updateOne: {
+        filter: { name },
+        update: { $set: { image, updatedAt: new Date() } },
+        upsert: false,
+      },
+    });
   }
 
-  console.log(`\n🎉 Patched ${updated} / ${Object.keys(CATEGORY_IMAGES).length} categories`);
-  await mongoose.disconnect();
+  if (ops.length === 0) {
+    console.log('Nothing to patch.');
+    summary.print();
+    return;
+  }
+
+  const result = await col.bulkWrite(ops, { ordered: false });
+  summary.updated = result.modifiedCount;
+
+  // matchedCount includes docs that matched but had identical image (0 modified) — treat as skipped
+  summary.skipped = result.matchedCount - result.modifiedCount;
+  summary.failed += ops.length - result.matchedCount;
+
+  const matchedNames = new Set();
+  if (result.matchedCount > 0) {
+    const cursor = col.find(
+      { name: { $in: entries.map(([name]) => name) } },
+      { projection: { name: 1 } }
+    );
+    for await (const doc of cursor) matchedNames.add(doc.name);
+  }
+  for (const [name] of entries) {
+    if (!matchedNames.has(name)) console.warn(`  ✗ Not found: ${name}`);
+  }
+
+  console.log(`\n🎉 Patched ${summary.updated} / ${entries.length} categories`);
+  summary.print();
 }
 
-main().catch((err) => { console.error(err); process.exit(1); });
+runScript(patchCategoryImages);

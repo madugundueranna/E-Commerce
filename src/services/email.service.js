@@ -10,7 +10,7 @@ const transporter = nodemailer.createTransport({
   },
 });
 
-const FROM_ADDRESS = process.env.BREVO_FROM || `ShopApp <${process.env.BREVO_USER}>`;
+const FROM_ADDRESS = process.env.BREVO_USER
 
 export const sendEmail = async ({ to, subject, html }) => {
   try {
