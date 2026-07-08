@@ -10,8 +10,7 @@ const loadModels = async () => {
   if (!User) User = (await import('../modules/users/user.model.js')).default;
 };
 
-const KEEP_ALIVE_URL = process.env.KEEP_ALIVE_URL || 'https://e-commerce-5fh2.onrender.com';
-
+const KEEP_ALIVE_URL = process.env.KEEP_ALIVE_URL;
 // Wraps a cron job so failures are logged with the job name instead of
 // disappearing into a silent catch block.
 const job = (name, schedule, task) => {
