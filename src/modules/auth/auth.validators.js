@@ -20,6 +20,10 @@ export const otpValidators = [
   body('code').trim().isLength({ min: 6, max: 6 }).withMessage('OTP must be 6 digits'),
 ];
 
+export const googleLoginValidators = [
+  body('idToken').trim().notEmpty().withMessage('Google ID token is required'),
+];
+
 export const resendOtpValidators = [
   body('email').trim().toLowerCase().isEmail().withMessage('Valid email is required'),
 ];

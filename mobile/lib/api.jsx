@@ -1,20 +1,16 @@
-import axios from 'axios';
-import Constants from 'expo-constants';
-import { getAccessToken, getRefreshToken, saveTokens, clearTokens } from './storage';
-import { router } from 'expo-router';
+import axios from "axios";
+import {
+  getAccessToken,
+  getRefreshToken,
+  saveTokens,
+  clearTokens,
+} from "./storage";
+import { router } from "expo-router";
 
-const API_PORT = 5000;
+const BACKEND_URL = "https://e-commerce-5fh2.onrender.com/api";
 
 function resolveBaseUrl() {
-  if (process.env.EXPO_PUBLIC_API_URL) return process.env.EXPO_PUBLIC_API_URL;
-
-  // Derive the dev machine's LAN IP from the Metro bundler host, so no
-  // manual IP needs to be kept in sync with DHCP changes during development.
-  const hostUri = Constants.expoConfig?.hostUri || Constants.expoGoConfig?.debuggerHost;
-  const host = hostUri?.split(':')?.[0];
-  if (host) return `http://${host}:${API_PORT}/api`;
-
-  return 'http://10.0.2.2:5000/api';
+  return process.env.EXPO_PUBLIC_API_URL || BACKEND_URL;
 }
 
 const BASE_URL = resolveBaseUrl();
@@ -40,14 +36,20 @@ api.interceptors.response.use(
     const original = error.config;
     if (error.response?.status === 401 && !original._retry) {
       if (isRefreshing) {
-        return new Promise((resolve, reject) => refreshQueue.push({ resolve, reject }))
-          .then((token) => { original.headers.Authorization = `Bearer ${token}`; return api(original); });
+        return new Promise((resolve, reject) =>
+          refreshQueue.push({ resolve, reject }),
+        ).then((token) => {
+          original.headers.Authorization = `Bearer ${token}`;
+          return api(original);
+        });
       }
       original._retry = true;
       isRefreshing = true;
       try {
         const refreshToken = await getRefreshToken();
-        const res = await axios.post(`${BASE_URL}/auth/refresh`, { refreshToken });
+        const res = await axios.post(`${BASE_URL}/auth/refresh`, {
+          refreshToken,
+        });
         const { accessToken, refreshToken: newRefresh } = res.data.data;
         await saveTokens(accessToken, newRefresh);
         processQueue(null, accessToken);
@@ -56,15 +58,19 @@ api.interceptors.response.use(
       } catch (e) {
         processQueue(e, null);
         await clearTokens();
-        router.replace('/(auth)/login');
+        router.replace("/(auth)/login");
         return Promise.reject(e);
       } finally {
         isRefreshing = false;
       }
     }
     const err = error.response?.data || {};
-    return Promise.reject({ status: error.response?.status, message: err.message || 'Something went wrong', errors: err.errors || [] });
-  }
+    return Promise.reject({
+      status: error.response?.status,
+      message: err.message || "Something went wrong",
+      errors: err.errors || [],
+    });
+  },
 );
 
 export default api;

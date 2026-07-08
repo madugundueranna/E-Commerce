@@ -9,7 +9,7 @@ import StatusCodes from '../../common/StatusCodes.js';
 
 const generateOtp = () => crypto.randomInt(100000, 999999).toString();
 
-const issueTokens = async (user) => {
+export const issueTokens = async (user) => {
   const payload = { id: user._id, role: user.role };
   const accessToken = signAccessToken(payload);
   const refreshToken = signRefreshToken(payload);

@@ -9,11 +9,17 @@ const userSchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     phone: { type: String, trim: true },
-    password: { type: String, required: true, select: false },
+    password: {
+      type: String,
+      required: function () { return this.authProvider === 'local'; },
+      select: false,
+    },
     avatar: { type: String },
     role: { type: String, enum: Object.values(ROLES), default: ROLES.USER },
     isVerified: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true },
+    authProvider: { type: String, enum: ['local', 'google'], default: 'local' },
+    googleId: { type: String, unique: true, sparse: true },
     otp: {
       code: { type: String },
       expiresAt: { type: Date },
@@ -35,7 +41,14 @@ userSchema.pre('save', async function (next) {
 });
 
 userSchema.methods.comparePassword = function (plain) {
+  if (!this.password) return Promise.resolve(false);
   return bcrypt.compare(plain, this.password);
+};
+
+// Required for a Google-signed-up user to use the rest of the app
+// (shipping needs phone + a default address).
+userSchema.methods.isProfileComplete = function () {
+  return Boolean(this.phone && this.defaultAddress);
 };
 
 userSchema.methods.toPublic = function () {
@@ -45,6 +58,7 @@ userSchema.methods.toPublic = function () {
   delete obj.password;
   delete obj.otp;
   delete obj.refreshTokens;
+  obj.profileComplete = this.isProfileComplete();
   return obj;
 };
 
