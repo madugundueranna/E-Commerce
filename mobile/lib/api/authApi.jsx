@@ -1,5 +1,6 @@
 import api from '../api';
 export const register = (body) => api.post('/auth/register', body).then((r) => r.data);
+export const googleLogin = (body) => api.post('/auth/google', body).then((r) => r.data);
 export const verifyOtp = (body) => api.post('/auth/verify-otp', body).then((r) => r.data);
 export const resendOtp = (body) => api.post('/auth/resend-otp', body).then((r) => r.data);
 export const login = (body) => api.post('/auth/login', body).then((r) => r.data);

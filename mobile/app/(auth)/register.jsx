@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import Input from '../../components/Input';
 import { PrimaryButton } from '../../components/Button';
+import GoogleSignInButton from '../../components/GoogleSignInButton';
 import { register } from '../../lib/api/authApi';
 import { showToast } from '../../components/Toast';
 
@@ -154,6 +155,13 @@ export default function RegisterScreen() {
             onPress={handleSubmit}
             className="mt-2"
           />
+
+          <View className="flex-row items-center gap-3 my-1">
+            <View className="flex-1 h-px bg-gray-100" />
+            <Text className="text-gray-400 text-xs">OR</Text>
+            <View className="flex-1 h-px bg-gray-100" />
+          </View>
+          <GoogleSignInButton />
 
           <View className="flex-row justify-center gap-1 mt-2">
             <Text className="text-gray-500 text-sm">Already have an account?</Text>

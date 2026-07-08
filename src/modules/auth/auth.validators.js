@@ -21,7 +21,15 @@ export const otpValidators = [
 ];
 
 export const googleLoginValidators = [
-  body('idToken').trim().notEmpty().withMessage('Google ID token is required'),
+  body().custom((body) => {
+    if (!body.idToken && !body.code) {
+      throw new Error('Google idToken or authorization code is required');
+    }
+    if (body.code && !body.redirectUri) {
+      throw new Error('redirectUri is required when signing in with an authorization code');
+    }
+    return true;
+  }),
 ];
 
 export const resendOtpValidators = [

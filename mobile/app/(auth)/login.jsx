@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import Input from '../../components/Input';
 import { PrimaryButton } from '../../components/Button';
+import GoogleSignInButton from '../../components/GoogleSignInButton';
 import { login } from '../../lib/api/authApi';
 import useAuthStore from '../../store/authStore';
 import { showToast } from '../../components/Toast';
@@ -78,6 +79,14 @@ export default function LoginScreen() {
             <Text className="text-gray-500 text-sm">Forgot Password?</Text>
           </TouchableOpacity>
           <PrimaryButton title="Sign In" loading={mutation.isPending} onPress={handleSubmit} />
+
+          <View className="flex-row items-center gap-3 my-1">
+            <View className="flex-1 h-px bg-gray-100" />
+            <Text className="text-gray-400 text-xs">OR</Text>
+            <View className="flex-1 h-px bg-gray-100" />
+          </View>
+          <GoogleSignInButton />
+
           <View className="flex-row justify-center gap-1 mt-2">
             <Text className="text-gray-500 text-sm">Don't have an account?</Text>
             <TouchableOpacity onPress={() => router.replace('/(auth)/register')}><Text className="text-gray-900 font-semibold text-sm">Create one</Text></TouchableOpacity>
